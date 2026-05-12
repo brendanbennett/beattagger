@@ -48,6 +48,18 @@ RUN pip install --no-cache-dir \
 
 RUN pip install --no-cache-dir \
         "git+https://github.com/brendanbennett/madmom.git@f4aa6197a23b275ea33b1fe4e060aa73498416bd" \
-        "git+https://github.com/brendanbennett/all-in-one.git@6783312506e77cf7637258e260fd5e13e7ce9e15"
+        "git+https://github.com/brendanbennett/all-in-one.git@6783312506e77cf7637258e260fd5e13e7ce9e15" \
+        mutagen \
+        watchdog
 
-ADD allinone.py scripts/
+RUN groupadd -g 1000 appuser && useradd -u 1000 -g 1000 -m appuser && chown -R appuser:appuser /app
+
+COPY allinone.py watcher.py /app/
+
+ENV INPUT_DIR=/data/download \
+    OUTPUT_DIR=/data/tagged \
+    STABLE_SECS=5
+
+USER appuser
+
+CMD ["python", "/app/watcher.py"]

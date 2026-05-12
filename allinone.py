@@ -1,5 +1,4 @@
 import argparse
-import numpy as np
 from pathlib import Path
 
 from mutagen.mp3 import MP3
@@ -9,6 +8,7 @@ from mutagen.mp4 import MP4
 import allin1
 
 AUDIO_FORMATS = [".mp3", ".opus", ".m4a"]
+
 
 def get_tagged_bpm(file: Path):
     suffix = file.suffix.lower()
@@ -29,6 +29,7 @@ def get_tagged_bpm(file: Path):
     except Exception:
         pass
     return None
+
 
 def update_tags(file: Path, bpm: float):
     suffix = file.suffix.lower()
@@ -64,20 +65,34 @@ def update_tags(file: Path, bpm: float):
     except Exception as e:
         print(f"  Error updating tags for {file.name}: {e}")
 
-def get_tempo(beats):
-    times = beats[:, 0]
-    avg_delta = np.mean(np.diff(times))
 
-    return 60/avg_delta
+def tag_file(file: Path) -> float:
+    """Ensure a single audio file has a BPM tag, analysing it if needed. Returns BPM."""
+    bpm = get_tagged_bpm(file)
+    if bpm is None:
+        bpm = allin1.analyze([file])[0].bpm
+        update_tags(file, bpm)
+    return bpm
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("dir", type=Path)
-    parser.add_argument("--all", action="store_true", dest="analyze_all",
-                        help="Analyse all tracks, not just those missing a BPM tag")
-    args = parser.parse_args()
-    dir = args.dir
 
+def tag_files_batch(files: list[Path]) -> dict[Path, float]:
+    """Tag a batch of files, loading the model only once. Returns {path: bpm} for all files."""
+    bpm_map = {}
+    to_analyze = []
+    for file in files:
+        bpm = get_tagged_bpm(file)
+        if bpm is not None:
+            bpm_map[file] = bpm
+        else:
+            to_analyze.append(file)
+    for res in allin1.analyze(to_analyze):
+        update_tags(res.path, res.bpm)
+        bpm_map[res.path] = res.bpm
+    return bpm_map
+
+
+def tag_directory(dir: Path, analyze_all: bool = False) -> dict:
+    """Tag all audio files in a directory, batching analysis for efficiency. Returns results dict."""
     results = {}
     files_to_analyze = []
     for file in sorted(dir.iterdir()):
@@ -92,7 +107,7 @@ if __name__ == "__main__":
             print("  Tagged BPM: none")
 
         results[file.name] = {"tagged_bpm": tagged_bpm, "detected_bpm": None}
-        if args.analyze_all or tagged_bpm is None:
+        if analyze_all or tagged_bpm is None:
             files_to_analyze.append(file)
 
     if not results:
@@ -101,13 +116,23 @@ if __name__ == "__main__":
     if not files_to_analyze:
         print("All tracks already have a BPM tag. Use --all to analyse anyway.")
     else:
-        analysis_result = allin1.analyze(files_to_analyze)
-        for res in analysis_result:
+        for res in allin1.analyze(files_to_analyze):
             results[res.path.name]["detected_bpm"] = res.bpm
             if results[res.path.name]["tagged_bpm"] is None:
                 update_tags(res.path, res.bpm)
                 print(f"  Updated tags for {res.path.name} with BPM {round(res.bpm)}")
 
+    return results
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("dir", type=Path)
+    parser.add_argument("--all", action="store_true", dest="analyze_all",
+                        help="Analyse all tracks, not just those missing a BPM tag")
+    args = parser.parse_args()
+
+    results = tag_directory(args.dir, args.analyze_all)
     for name in sorted(results.keys()):
         result = results[name]
         print(name)

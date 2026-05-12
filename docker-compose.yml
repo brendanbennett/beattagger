@@ -1,0 +1,28 @@
+services:
+  beattagger:
+    build: .
+    image: beattagger
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - type: bind
+        source: ${DOWNLOAD_DIR}
+        target: /data/download
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${TAGGED_DIR}
+        target: /data/tagged
+        bind:
+          create_host_path: false
+    environment:
+      - INPUT_DIR=/data/download
+      - OUTPUT_DIR=/data/tagged
+      - STABLE_SECS=5   # seconds of inactivity before a file is considered fully written
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
