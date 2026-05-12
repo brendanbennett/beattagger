@@ -75,12 +75,12 @@ def tag_file(file: Path) -> float:
     return bpm
 
 
-def tag_files_batch(files: list[Path]) -> dict[Path, float]:
+def tag_files_batch(files: list[Path], analyze_all: bool = False) -> dict[Path, float]:
     """Tag a batch of files, loading the model only once. Returns {path: bpm} for all files."""
     bpm_map = {}
     to_analyze = []
     for file in files:
-        bpm = get_tagged_bpm(file)
+        bpm = None if analyze_all else get_tagged_bpm(file)
         if bpm is not None:
             bpm_map[file] = bpm
         else:

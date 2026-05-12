@@ -38,7 +38,7 @@ def process_batch(files: list[Path]):
     for file in files:
         print(f"[process] {file.relative_to(INPUT_DIR)}", flush=True)
     try:
-        bpm_map = tag_files_batch(files)
+        bpm_map = tag_files_batch(files, analyze_all=True)
     except Exception as e:
         print(f"  Analysis error: {e}", flush=True)
         bpm_map = {}
