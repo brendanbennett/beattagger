@@ -28,6 +28,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         ca-certificates \
         build-essential \
+        ffmpeg \
+        opus-tools \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -52,14 +54,28 @@ RUN pip install --no-cache-dir \
         mutagen \
         watchdog
 
+# beattagger's own dependencies (cheap layer, kept separate from the heavy ones above)
+RUN pip install --no-cache-dir "typer>=0.12" "rich>=13" "scikit-learn>=1.3" joblib "librosa>=0.10"
+
 RUN groupadd -g 1000 appuser && useradd -u 1000 -g 1000 -m appuser && chown -R appuser:appuser /app
 
-COPY allinone.py watcher.py /app/
+COPY pyproject.toml /app/
+COPY src /app/src
+RUN pip install --no-cache-dir --no-deps /app
 
 ENV INPUT_DIR=/data/download \
     OUTPUT_DIR=/data/tagged \
-    STABLE_SECS=5
+    UNCOMPRESSED_DIR=/data/uncompressed \
+    STABLE_SECS=5 \
+    BEATTAGGER_HOME=/data/beattagger \
+    HF_HOME=/models/huggingface \
+    TORCH_HOME=/models/torch \
+    MPLCONFIGDIR=/tmp/matplotlib \
+    NUMBA_CACHE_DIR=/tmp/numba
+
+RUN mkdir -p /models /data/beattagger && chown -R appuser:appuser /models /data/beattagger
 
 USER appuser
+WORKDIR /data/beattagger
 
-CMD ["python", "/app/watcher.py"]
+CMD ["beattagger", "watch"]

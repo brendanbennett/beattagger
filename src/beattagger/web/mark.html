@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beat Marker</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --line: #2c313a; --text: #e6e8eb; --dim: #8a919c;
+    --wave: #4b5563; --wave-hi: #6b7280; --beat: #9ca3af; --one: #f5c542; --five: #4fb3e8;
+    --shift: #ef4444; --sel: #a78bfa; --play: #ffffff; --act: #22c55e; --dact: #f97316;
+    --reviewed: #16a34a; --model: #6b7280; --accent: #a78bfa; --unmetered: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header .title { font-weight: 600; font-size: 14px; margin-right: 8px; max-width: 420px;
+                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button, select, input[type=text], input[type=number] {
+    background: #262a32; color: var(--text); border: 1px solid var(--line); border-radius: 5px;
+    padding: 4px 9px; font: inherit; }
+  button:hover { border-color: var(--accent); cursor: pointer; }
+  button.primary { background: #4c3f8f; border-color: #6d5bd0; }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  label { color: var(--dim); display: inline-flex; gap: 4px; align-items: center; }
+  .spacer { flex: 1; }
+  #status { color: var(--dim); min-width: 140px; text-align: right; }
+  #status.dirty { color: var(--one); }
+  main { padding: 10px 12px; }
+  canvas { display: block; width: 100%; border-radius: 6px; background: #101215; }
+  #overview { height: 64px; margin-bottom: 8px; cursor: pointer; }
+  #detail { height: 300px; cursor: crosshair; }
+  .info { display: flex; gap: 18px; flex-wrap: wrap; margin: 8px 0; color: var(--dim); }
+  .info b { color: var(--text); font-weight: 600; }
+  .cols { display: grid; grid-template-columns: 1fr 340px; gap: 14px; margin-top: 6px; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .card h3 { margin: 0 0 6px; font-size: 13px; }
+  kbd { background: #2a2f38; border: 1px solid #3a404b; border-bottom-width: 2px; border-radius: 4px;
+        padding: 0 5px; font: 11px ui-monospace, monospace; color: var(--text); }
+  table.keys { border-collapse: collapse; width: 100%; }
+  table.keys td { padding: 2px 6px 2px 0; vertical-align: top; color: var(--dim); }
+  table.keys td:first-child { white-space: nowrap; width: 1%; }
+  textarea { width: 100%; height: 60px; background: #262a32; color: var(--text); border: 1px solid var(--line);
+             border-radius: 5px; font: inherit; padding: 6px; }
+  .legend span { margin-right: 12px; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  #tracks { width: 320px; }
+  .err { color: var(--shift); }
+</style>
+</head>
+<body>
+<header>
+  <input id="tracks" type="text" list="tracklist" placeholder="Search analysed tracks…">
+  <datalist id="tracklist"></datalist>
+  <span class="title" id="title">No track loaded</span>
+  <button id="play" title="Space">▶ Play</button>
+  <label>speed <select id="speed"><option>1</option><option>0.9</option><option>0.75</option><option>0.5</option></select></label>
+  <button id="clicks" class="on" title="C">Clicks on</button>
+  <label>music <input id="musicvol" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+  <label title="How late your key taps are, compensated when tapping 1/5 during playback">tap lag
+    <input id="taplag" type="number" value="60" min="0" max="300" step="10" style="width:62px">ms</label>
+  <span class="spacer"></span>
+  <button id="undo" title="Ctrl+Z">Undo</button>
+  <button id="reset" title="Discard edits and start again from the model">Reset to model</button>
+  <button id="save" class="primary" title="Ctrl+S">Save</button>
+  <span id="status">–</span>
+</header>
+<main>
+  <canvas id="overview"></canvas>
+  <canvas id="detail"></canvas>
+  <div class="info">
+    <span>time <b id="i-time">0:00.0</b></span>
+    <span>tempo <b id="i-bpm">–</b></span>
+    <span>beats <b id="i-beats">–</b></span>
+    <span>selection <b id="i-sel">none</b></span>
+    <span>phrase shifts <b id="i-shifts">–</b></span>
+    <span>reviewed to <b id="i-rev">0:00</b></span>
+    <span class="legend">
+      <span><i class="sw" style="background:var(--one)"></i>1</span>
+      <span><i class="sw" style="background:var(--five)"></i>5</span>
+      <span><i class="sw" style="background:var(--shift)"></i>shift</span>
+      <span><i class="sw" style="background:var(--act)"></i>beat act.</span>
+      <span><i class="sw" style="background:var(--dact)"></i>downbeat act.</span>
+      <span><i class="sw" style="background:var(--model)"></i>model</span>
+      <span><i class="sw" style="background:var(--unmetered)"></i>unmetered</span>
+    </span>
+  </div>
+  <div class="cols">
+    <div class="card">
+      <h3>Workflow</h3>
+      <div style="color:var(--dim)">
+        1. Play with clicks and listen. Wherever you hear a real <b>1</b>, tap <kbd>1</kbd> (or <kbd>5</kbd>) during
+        playback: it pins that count on the nearest beat and renumbers everything after it, up to the next pin.<br>
+        2. Fix beats that are wrong. Drag one, or select a range with <kbd>Shift</kbd>+click and nudge, half-beat
+        shift, double or halve it.<br>
+        3. Press <kbd>V</kbd> once everything up to the playhead sounds right. Only the reviewed part is used for
+        evaluation and training. Then <kbd>Ctrl</kbd>+<kbd>S</kbd>.<br>
+        Free tempo (rubato intro, outro, a fermata)? Press <kbd>U</kbd> where it starts and again where the beat
+        comes back (<kbd>Shift</kbd>+<kbd>U</kbd>: to the end of the track). Its beats are removed, it's left out of
+        every score, and the count restarting after it isn't a phrase shift. Pin a <kbd>1</kbd> where the beat returns.
+      </div>
+      <h3 style="margin-top:10px">Notes</h3>
+      <textarea id="notes" placeholder="e.g. 'break at 2:10 adds a 2/4 bar', 'intro rubato'"></textarea>
+    </div>
+    <div class="card">
+      <h3>Keys</h3>
+      <table class="keys">
+        <tr><td><kbd>Space</kbd></td><td>play / pause</td></tr>
+        <tr><td><kbd>1</kbd> <kbd>5</kbd></td><td>pin count 1 / 5 (on the selected beat, or by ear while playing)</td></tr>
+        <tr><td><kbd>2</kbd>–<kbd>8</kbd></td><td>pin another count on the selected beat</td></tr>
+        <tr><td><kbd>X</kbd></td><td>remove pins from selection</td></tr>
+        <tr><td>click / <kbd>Shift</kbd>+click</td><td>select beat / extend selection</td></tr>
+        <tr><td>drag</td><td>move beat(s); empty area: set playhead</td></tr>
+        <tr><td>double-click</td><td>add a beat</td></tr>
+        <tr><td><kbd>Del</kbd></td><td>delete selected beats</td></tr>
+        <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>nudge selection ±10 ms (<kbd>Shift</kbd>: ±1 ms)</td></tr>
+        <tr><td><kbd>N</kbd></td><td>snap selection to the nearest activation peak</td></tr>
+        <tr><td><kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd></td><td>move selection half a beat later / earlier (off-beat lock)</td></tr>
+        <tr><td><kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd></td><td>double / halve beats in selection</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>select all beats</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>prev/next beat (seek 5 s if nothing selected)</td></tr>
+        <tr><td><kbd>+</kbd> <kbd>-</kbd> / wheel</td><td>zoom / scroll (Ctrl+wheel zooms)</td></tr>
+        <tr><td><kbd>U</kbd></td><td>start / end an unmetered region at the playhead (<kbd>Shift</kbd>+<kbd>U</kbd>: end at the end of the track). Inside a region: remove it</td></tr>
+        <tr><td><kbd>V</kbd></td><td>mark reviewed up to playhead (<kbd>Shift</kbd>+<kbd>V</kbd>: whole track)</td></tr>
+        <tr><td><kbd>C</kbd></td><td>clicks on/off</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>clear selection / cancel an unfinished region</td></tr>
+      </table>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+// ---------------------------------------------------------------------------------------------- state
+const S = {
+  key: null, data: null, buffer: null, peaks: null, peakRate: 200,
+  beats: [],            // [{t, a}] a = pinned count (0 = none)
+  counts: [], shiftIdx: new Set(),
+  sel: null,            // [i0, i1] inclusive
+  reviewed: 0, dirty: false,
+  unmetered: [],        // [[start, end]] free-tempo regions: no beats, not scored
+  pendingU: null,       // start time of a region being marked
+  undo: [], redo: [],
+  view: { start: 0, span: 8 },
+  playhead: 0, playing: false, src: null, gain: null, startCtx: 0, startOff: 0, rate: 1,
+  clicks: true, lastSched: 0,
+  drag: null,
+};
+const ctx = new (window.AudioContext || window.webkitAudioContext)();
+const $ = id => document.getElementById(id);
+const fmt = t => { t = Math.max(0, t); const m = Math.floor(t / 60); return `${m}:${(t - 60 * m).toFixed(1).padStart(4, "0")}`; };
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = {};
+["--bg","--wave","--wave-hi","--beat","--one","--five","--shift","--sel","--play","--act","--dact","--reviewed","--model","--dim","--text","--unmetered"].forEach(k => C[k.slice(2)] = css(k));
+
+function setStatus(msg, cls) { const el = $("status"); el.textContent = msg; el.className = cls || ""; }
+function markDirty() { S.dirty = true; setStatus("unsaved changes", "dirty"); }
+
+// ---------------------------------------------------------------------------------------------- counts
+function recount() {
+  const n = S.beats.length, counts = new Array(n);
+  let first = S.beats.findIndex(b => b.a);
+  if (first < 0) { for (let i = 0; i < n; i++) counts[i] = (i % 8) + 1; }
+  else {
+    for (let i = 0; i < first; i++) counts[i] = (((S.beats[first].a - 1 - (first - i)) % 8) + 8) % 8 + 1;
+    let ci = first, cc = S.beats[first].a;
+    for (let i = first; i < n; i++) {
+      if (S.beats[i].a) { ci = i; cc = S.beats[i].a; }
+      counts[i] = ((cc - 1 + (i - ci)) % 8) + 1;
+    }
+  }
+  S.counts = counts;
+  S.shiftIdx = new Set();
+  for (let i = 1; i < n; i++)
+    if (counts[i] !== (counts[i - 1] % 8) + 1 && !regionOverlaps(S.beats[i - 1].t, S.beats[i].t)) S.shiftIdx.add(i);
+  $("i-beats").textContent = n;
+  $("i-shifts").textContent = S.shiftIdx.size ? [...S.shiftIdx].map(i => fmt(S.beats[i].t)).join(", ") : "none";
+  const ibis = []; for (let i = 1; i < n; i++) ibis.push(S.beats[i].t - S.beats[i - 1].t);
+  ibis.sort((a, b) => a - b);
+  $("i-bpm").textContent = ibis.length ? (60 / ibis[Math.floor(ibis.length / 2)]).toFixed(1) + " bpm" : "–";
+}
+
+// ---------------------------------------------------------------------------------------------- unmetered regions
+function regionOverlaps(a, b) { return S.unmetered.some(([s, e]) => s < b && e > a); }
+function regionAt(t) { return S.unmetered.findIndex(([s, e]) => t >= s && t <= e); }
+function addRegion(a, b) {
+  if (b < a) [a, b] = [b, a];
+  if (b - a < 0.05) return;
+  edit(() => {
+    const keep = [];
+    for (const [s, e] of S.unmetered) { if (s <= b && e >= a) { a = Math.min(a, s); b = Math.max(b, e); } else keep.push([s, e]); }
+    keep.push([a, b]); keep.sort((x, y) => x[0] - y[0]);
+    S.unmetered = keep;
+    S.beats = S.beats.filter(x => x.t < a || x.t > b);
+  });
+  S.sel = null;
+  setStatus(`unmetered ${fmt(a)}–${fmt(b)}: pin a 1 where the beat comes back`, "dirty");
+}
+function regionKey(toEnd) {
+  const t = now(), i = regionAt(t);
+  if (S.pendingU !== null) { const a = S.pendingU; S.pendingU = null; addRegion(a, toEnd ? duration() : t); return; }
+  if (toEnd) { addRegion(t, duration()); return; }
+  if (i >= 0) { edit(() => S.unmetered.splice(i, 1)); setStatus("unmetered region removed (its beats are not restored)", "dirty"); return; }
+  S.pendingU = t;
+  setStatus(`unmetered from ${fmt(t)}: press U where the beat comes back (Shift+U: to the end, Esc: cancel)`, "dirty");
+}
+
+function snapshot() { return JSON.stringify({ b: S.beats, r: S.reviewed, u: S.unmetered }); }
+function pushUndo() { S.undo.push(snapshot()); if (S.undo.length > 200) S.undo.shift(); S.redo = []; }
+function restore(s) { const o = JSON.parse(s); S.beats = o.b; S.reviewed = o.r; S.unmetered = o.u || []; S.pendingU = null; S.sel = null; recount(); markDirty(); }
+function edit(fn) { pushUndo(); fn(); S.beats.sort((a, b) => a.t - b.t); recount(); markDirty(); }
+
+// ---------------------------------------------------------------------------------------------- loading
+async function loadTracks() {
+  const r = await fetch("/tracks"); const list = await r.json();
+  const dl = $("tracklist"); dl.innerHTML = "";
+  for (const t of list) {
+    const o = document.createElement("option");
+    o.value = t.name; o.dataset.key = t.key;
+    o.label = t.marked ? `reviewed ${Math.round(t.reviewed * 100)}%` : "";
+    dl.appendChild(o);
+  }
+  S.trackList = list;
+}
+
+async function loadTrack(key) {
+  if (S.dirty && !confirm("Discard unsaved changes?")) return;
+  stop();
+  setStatus("loading…");
+  const r = await fetch(`/data?key=${key}`); const d = await r.json();
+  if (d.error) { setStatus(d.error, "err"); return; }
+  S.key = key; S.data = d;
+  history.replaceState(null, "", `?key=${key}`);
+  $("title").textContent = d.name; $("tracks").value = "";
+  const ann = d.annotation;
+  S.beats = (ann ? ann.beats : d.model.seed).map(([t, a]) => ({ t, a }));
+  S.reviewed = ann ? (ann.reviewed_until || 0) : 0;
+  S.unmetered = ann ? (ann.unmetered || []) : []; S.pendingU = null;
+  $("notes").value = ann ? (ann.notes || "") : "";
+  S.undo = []; S.redo = []; S.sel = null; S.playhead = 0; S.view.start = 0;
+  recount();
+  S.dirty = false; setStatus(ann ? `loaded your marks (${ann.updated || ""})` : "starting from the model");
+  // audio
+  S.buffer = null; S.peaks = null;
+  if (!d.has_audio) { setStatus("audio file not found on this machine (path_map.json?)", "err"); return; }
+  setStatus("decoding audio…");
+  try { S.buffer = await decode(`/audio?key=${key}`); }
+  catch (e) { S.buffer = await decode(`/audio?key=${key}&wav=1`); }
+  computePeaks();
+  setStatus(ann ? "loaded your marks" : "starting from the model");
+}
+
+async function decode(url) {
+  const r = await fetch(url); if (!r.ok) throw new Error("fetch failed");
+  const buf = await r.arrayBuffer();
+  return await ctx.decodeAudioData(buf);
+}
+
+function computePeaks() {
+  const b = S.buffer, rate = S.peakRate, hop = Math.floor(b.sampleRate / rate);
+  const ch = [b.getChannelData(0), b.numberOfChannels > 1 ? b.getChannelData(1) : b.getChannelData(0)];
+  const n = Math.floor(b.length / hop), peaks = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let m = 0; const s = i * hop;
+    for (let j = 0; j < hop; j += 2) { const v = Math.abs(ch[0][s + j] + ch[1][s + j]) * 0.5; if (v > m) m = v; }
+    peaks[i] = m;
+  }
+  let mx = 0; for (const v of peaks) if (v > mx) mx = v;
+  for (let i = 0; i < n; i++) peaks[i] /= (mx || 1);
+  S.peaks = peaks;
+}
+
+// ---------------------------------------------------------------------------------------------- playback
+function now() { return S.playing ? S.startOff + (ctx.currentTime - S.startCtx) * S.rate : S.playhead; }
+
+function play() {
+  if (!S.buffer) return;
+  ctx.resume();
+  S.rate = parseFloat($("speed").value);
+  const src = ctx.createBufferSource(); src.buffer = S.buffer; src.playbackRate.value = S.rate;
+  const g = ctx.createGain(); g.gain.value = parseFloat($("musicvol").value);
+  src.connect(g).connect(ctx.destination);
+  S.startCtx = ctx.currentTime + 0.05; S.startOff = S.playhead;
+  src.start(S.startCtx, S.playhead);
+  src.onended = () => { if (S.src === src) { S.playhead = now(); S.playing = false; S.src = null; updatePlayBtn(); } };
+  S.src = src; S.gain = g; S.playing = true; S.lastSched = S.playhead - 0.001;
+  updatePlayBtn();
+}
+function stop() {
+  if (!S.playing) return;
+  S.playhead = Math.min(now(), S.buffer ? S.buffer.duration : now());
+  const src = S.src; S.src = null; S.playing = false;
+  try { src.stop(); } catch (e) {}
+  updatePlayBtn();
+}
+function updatePlayBtn() { $("play").textContent = S.playing ? "❚❚ Pause" : "▶ Play"; }
+function seek(t) {
+  const was = S.playing; stop();
+  S.playhead = Math.max(0, Math.min(t, S.buffer ? S.buffer.duration : S.data.duration));
+  if (was) play();
+}
+
+function click(when, kind) {
+  const spec = { one: [1760, 0.55, 0.08], five: [1175, 0.4, 0.07], beat: [700, 0.18, 0.04], shift: [2637, 0.45, 0.22] }[kind];
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = spec[0]; o.type = "sine";
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(spec[1], when + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + spec[2]);
+  o.connect(g).connect(ctx.destination); o.start(when); o.stop(when + spec[2] + 0.02);
+}
+setInterval(() => {
+  if (!S.playing || !S.clicks) return;
+  const t = now(), horizon = t + 0.15 * S.rate;
+  for (let i = 0; i < S.beats.length; i++) {
+    const bt = S.beats[i].t;
+    if (bt <= S.lastSched || bt > horizon) continue;
+    const when = S.startCtx + (bt - S.startOff) / S.rate;
+    if (when < ctx.currentTime) continue;
+    const c = S.counts[i];
+    click(when, c === 1 ? "one" : c === 5 ? "five" : "beat");
+    if (S.shiftIdx.has(i)) click(when, "shift");
+  }
+  S.lastSched = horizon;
+}, 25);
+
+// ---------------------------------------------------------------------------------------------- drawing
+const ov = $("overview"), dt = $("detail");
+function fit(c) {
+  const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) {
+    c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
+  }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, r.width, r.height];
+}
+function duration() { return S.buffer ? S.buffer.duration : (S.data ? S.data.duration : 1); }
+
+function drawWave(g, x0, w, y, h, t0, t1, color) {
+  if (!S.peaks) return;
+  g.fillStyle = color;
+  const pr = S.peakRate, per = (t1 - t0) / w;
+  for (let x = 0; x < w; x++) {
+    const a = Math.floor((t0 + x * per) * pr), b = Math.max(a + 1, Math.floor((t0 + (x + 1) * per) * pr));
+    let m = 0; for (let i = Math.max(0, a); i < Math.min(b, S.peaks.length); i++) if (S.peaks[i] > m) m = S.peaks[i];
+    const hh = m * h / 2; g.fillRect(x0 + x, y + h / 2 - hh, 1, Math.max(1, hh * 2));
+  }
+}
+
+function drawCurve(g, arr, fps, t0, t1, w, y, h, color) {
+  if (!arr || !arr.length) return;
+  g.strokeStyle = color; g.lineWidth = 1.2; g.beginPath();
+  const per = (t1 - t0) / w;
+  for (let x = 0; x < w; x++) {
+    const a = Math.floor((t0 + x * per) * fps), b = Math.max(a + 1, Math.floor((t0 + (x + 1) * per) * fps));
+    let m = 0; for (let i = Math.max(0, a); i < Math.min(b, arr.length); i++) if (arr[i] > m) m = arr[i];
+    const yy = y + h - Math.min(1, m) * h;
+    x ? g.lineTo(x, yy) : g.moveTo(x, yy);
+  }
+  g.stroke();
+}
+
+function drawRegion(g, x0, x1, y, h, label) {
+  g.save();
+  g.beginPath(); g.rect(x0, y, x1 - x0, h); g.clip();
+  g.fillStyle = C.unmetered; g.globalAlpha = 0.14; g.fillRect(x0, y, x1 - x0, h);
+  g.globalAlpha = 0.35; g.strokeStyle = C.unmetered; g.lineWidth = 1; g.beginPath();
+  for (let x = x0 - h; x < x1; x += 10) { g.moveTo(x, y + h); g.lineTo(x + h, y); }
+  g.stroke();
+  g.globalAlpha = 1;
+  if (label) { g.fillStyle = C.unmetered; g.font = "11px system-ui"; g.fillText("unmetered", Math.max(x0, 0) + 4, y + h - 6); }
+  g.restore();
+}
+
+function draw() {
+  requestAnimationFrame(draw);
+  if (!S.data) return;
+  const t = now(), D = duration();
+  if (S.playing) {
+    if (t > S.view.start + S.view.span * 0.7 || t < S.view.start) S.view.start = Math.max(0, t - S.view.span * 0.3);
+  }
+  $("i-time").textContent = fmt(t);
+  $("i-rev").textContent = fmt(S.reviewed);
+  const sel = S.sel;
+  $("i-sel").textContent = sel ? (sel[0] === sel[1] ? `beat ${sel[0] + 1} (${fmt(S.beats[sel[0]].t)}, count ${S.counts[sel[0]]})`
+                                   : `${sel[1] - sel[0] + 1} beats ${fmt(S.beats[sel[0]].t)}–${fmt(S.beats[sel[1]].t)}`) : "none";
+
+  // overview
+  let [g, w, h] = fit(ov);
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = C.reviewed; g.globalAlpha = 0.25; g.fillRect(0, 0, S.reviewed / D * w, h); g.globalAlpha = 1;
+  drawWave(g, 0, w, 8, h - 16, 0, D, C["wave-hi"]);
+  for (const [a, b] of S.unmetered) drawRegion(g, a / D * w, b / D * w, 0, h, false);
+  if (S.pendingU !== null) { g.fillStyle = C.unmetered; g.fillRect(S.pendingU / D * w, 0, 1.5, h); }
+  for (const s of S.data.segments) {
+    const x = s.start / D * w; g.fillStyle = C.dim; g.fillRect(x, 0, 1, h);
+    g.font = "10px system-ui"; g.fillText(s.label, x + 3, 10);
+  }
+  g.fillStyle = C.shift; for (const i of S.shiftIdx) g.fillRect(S.beats[i].t / D * w - 1, h - 8, 2, 8);
+  g.strokeStyle = C.text; g.strokeRect(S.view.start / D * w, 0.5, S.view.span / D * w, h - 1);
+  g.fillStyle = C.play; g.fillRect(t / D * w, 0, 1.5, h);
+
+  // detail
+  [g, w, h] = fit(dt);
+  g.clearRect(0, 0, w, h);
+  const t0 = S.view.start, t1 = t0 + S.view.span, X = s => (s - t0) / S.view.span * w;
+  const top = 22, modelH = 26, actH = 46, waveY = top, waveH = h - top - modelH - actH;
+  if (S.reviewed > t0) { g.fillStyle = C.reviewed; g.globalAlpha = 0.12; g.fillRect(0, 0, X(Math.min(S.reviewed, t1)), h); g.globalAlpha = 1; }
+  // segments
+  g.font = "11px system-ui";
+  for (const s of S.data.segments) if (s.start >= t0 - 1 && s.start <= t1) {
+    g.fillStyle = C.dim; g.fillRect(X(s.start), 0, 1, top); g.fillText(s.label, X(s.start) + 3, 12);
+  }
+  // time ruler
+  g.fillStyle = C.dim;
+  for (let s = Math.ceil(t0); s <= t1; s++) { g.fillRect(X(s), top - 4, 1, 4); if (S.view.span < 20 || s % 5 === 0) g.fillText(fmt(s).replace(/\.0$/, ""), X(s) + 2, top - 6); }
+  drawWave(g, 0, w, waveY, waveH, t0, t1, C.wave);
+  for (const [a, b] of S.unmetered) if (b > t0 && a < t1) drawRegion(g, X(a), X(b), top, h - modelH - top, true);
+  if (S.pendingU !== null) {
+    const x = X(S.pendingU), x2 = X(Math.max(S.pendingU, t));
+    g.fillStyle = C.unmetered; g.globalAlpha = 0.1; g.fillRect(x, top, x2 - x, h - modelH - top); g.globalAlpha = 1;
+    g.setLineDash([4, 4]); g.strokeStyle = C.unmetered; g.beginPath(); g.moveTo(x, top); g.lineTo(x, h - modelH); g.stroke(); g.setLineDash([]);
+  }
+  // activations
+  const act = S.data.act, ay = h - modelH - actH;
+  drawCurve(g, act.onset, act.fps, t0, t1, w, ay, actH, "#64748b");
+  drawCurve(g, act.beat, act.fps, t0, t1, w, ay, actH, C.act);
+  drawCurve(g, act.downbeat, act.fps, t0, t1, w, ay, actH, C.dact);
+  // model lane
+  const my = h - modelH;
+  g.fillStyle = "#0b0c0f"; g.fillRect(0, my, w, modelH);
+  const mb = S.data.model.beats, mc = S.data.model.counts;
+  g.font = "10px system-ui";
+  for (let i = 0; i < mb.length; i++) {
+    if (mb[i] < t0 - 0.1 || mb[i] > t1 + 0.1) continue;
+    const x = X(mb[i]), c = mc[i];
+    g.fillStyle = c === 1 ? C.one : c === 5 ? C.five : C.model; g.globalAlpha = 0.6;
+    g.fillRect(x, my + 2, 1, modelH - 14);
+    if (c === 1 || c === 5) g.fillText(c, x + 2, my + modelH - 3);
+    g.globalAlpha = 1;
+  }
+  g.fillStyle = C.dim; g.fillText("model", 4, my + 11);
+  // beats
+  const pxSel = sel ? [S.beats[sel[0]].t, S.beats[sel[1]].t] : null;
+  if (pxSel) { g.fillStyle = C.sel; g.globalAlpha = 0.12; g.fillRect(X(pxSel[0]) - 3, top, X(pxSel[1]) - X(pxSel[0]) + 6, my - top); g.globalAlpha = 1; }
+  g.font = "bold 12px system-ui";
+  for (let i = 0; i < S.beats.length; i++) {
+    const b = S.beats[i]; if (b.t < t0 - 0.2 || b.t > t1 + 0.2) continue;
+    const x = X(b.t), c = S.counts[i], selected = sel && i >= sel[0] && i <= sel[1];
+    const col = S.shiftIdx.has(i) ? C.shift : c === 1 ? C.one : c === 5 ? C.five : C.beat;
+    g.fillStyle = selected ? C.sel : col;
+    g.globalAlpha = (c === 1 || c === 5 || selected) ? 1 : 0.55;
+    g.fillRect(x - (c === 1 ? 1 : 0.5), top, c === 1 ? 2 : 1, my - top - actH);
+    g.globalAlpha = 1;
+    g.fillStyle = selected ? C.sel : col;
+    g.fillText(String(c), x + 3, top + 14);
+    if (b.a) { g.beginPath(); g.moveTo(x, top); g.lineTo(x + 8, top + 4); g.lineTo(x, top + 8); g.fill(); }  // pin flag
+  }
+  // playhead
+  g.fillStyle = C.play; g.fillRect(X(t), 0, 1.5, h);
+}
+requestAnimationFrame(draw);
+
+// ---------------------------------------------------------------------------------------------- interaction
+function tAt(ev) { const r = dt.getBoundingClientRect(); return S.view.start + (ev.clientX - r.left) / r.width * S.view.span; }
+function pxPerSec() { return dt.getBoundingClientRect().width / S.view.span; }
+function beatNear(t, px = 7) {
+  let best = -1, bd = px / pxPerSec();
+  for (let i = 0; i < S.beats.length; i++) { const d = Math.abs(S.beats[i].t - t); if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+function nearestBeat(t) {
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < S.beats.length; i++) { const d = Math.abs(S.beats[i].t - t); if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+function selRange() { return S.sel ? [S.sel[0], S.sel[1]] : null; }
+
+dt.addEventListener("mousedown", ev => {
+  if (!S.data) return;
+  const t = tAt(ev), i = beatNear(t);
+  if (i >= 0) {
+    if (ev.shiftKey && S.sel) S.sel = [Math.min(S.sel[0], i), Math.max(S.sel[1], i)];
+    else if (!(S.sel && i >= S.sel[0] && i <= S.sel[1])) S.sel = [i, i];
+    const [a, b] = S.sel;
+    S.drag = { x0: ev.clientX, orig: S.beats.slice(a, b + 1).map(x => x.t), a, b, moved: false, snap: snapshot() };
+  } else {
+    S.drag = { seek: true };
+    if (!ev.shiftKey) S.sel = null;
+    seek(t);
+  }
+});
+window.addEventListener("mousemove", ev => {
+  const d = S.drag; if (!d) return;
+  if (d.seek) { if (ev.buttons) seek(tAt(ev)); return; }
+  const dx = (ev.clientX - d.x0) / pxPerSec();
+  if (!d.moved && Math.abs(ev.clientX - d.x0) < 3) return;
+  if (!d.moved) { S.undo.push(d.snap); S.redo = []; d.moved = true; }
+  for (let k = d.a; k <= d.b; k++) S.beats[k].t = d.orig[k - d.a] + dx;
+  recount(); markDirty();
+});
+window.addEventListener("mouseup", () => {
+  const d = S.drag; S.drag = null;
+  if (d && d.moved) { S.beats.sort((a, b) => a.t - b.t); recount(); }
+});
+dt.addEventListener("dblclick", ev => {
+  const t = tAt(ev); if (beatNear(t) >= 0) return;
+  edit(() => S.beats.push({ t, a: 0 }));
+  S.sel = [nearestBeat(t), nearestBeat(t)];
+});
+dt.addEventListener("wheel", ev => {
+  ev.preventDefault();
+  if (ev.ctrlKey || ev.metaKey) zoom(ev.deltaY > 0 ? 1.25 : 0.8, tAt(ev));
+  else S.view.start = Math.max(0, Math.min(duration() - S.view.span, S.view.start + (ev.deltaX || ev.deltaY) / pxPerSec()));
+}, { passive: false });
+function zoom(f, around) {
+  around = around ?? S.view.start + S.view.span / 2;
+  const span = Math.max(1, Math.min(120, S.view.span * f));
+  S.view.start = Math.max(0, around - (around - S.view.start) * span / S.view.span);
+  S.view.span = span;
+}
+ov.addEventListener("mousedown", ev => {
+  const r = ov.getBoundingClientRect(), t = (ev.clientX - r.left) / r.width * duration();
+  S.view.start = Math.max(0, t - S.view.span / 2); seek(t);
+});
+
+function medianIbi() {
+  const v = []; for (let i = 1; i < S.beats.length; i++) v.push(S.beats[i].t - S.beats[i - 1].t);
+  v.sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : 0.5;
+}
+function pin(count) {
+  let i;
+  if (S.playing) i = nearestBeat(now() - parseFloat($("taplag").value) / 1000 * S.rate);
+  else if (S.sel) i = S.sel[0];
+  if (i === undefined || i < 0) return;
+  if (S.counts[i] === count && !S.playing) { edit(() => S.beats[i].a = count); return; }
+  if (S.counts[i] === count) return;   // tapped on a beat that already has this count: nothing to change
+  edit(() => S.beats[i].a = count);
+  if (!S.playing) S.sel = [i, i];
+}
+function snapToPeaks() {
+  const r = selRange(); if (!r) return;
+  const act = S.data.act, fps = act.fps, w = Math.round(0.06 * fps);
+  edit(() => { for (let k = r[0]; k <= r[1]; k++) {
+    const c = Math.round(S.beats[k].t * fps); let best = c, bv = -1;
+    for (let j = c - w; j <= c + w; j++) { const v = (act.beat[j] || 0) + 0.5 * (act.onset[j] || 0); if (v > bv) { bv = v; best = j; } }
+    S.beats[k].t = best / fps;
+  }});
+}
+function doubleBeats() {
+  const r = selRange(); if (!r) return;
+  edit(() => {
+    const add = [];
+    for (let k = r[0]; k < r[1]; k++) add.push({ t: (S.beats[k].t + S.beats[k + 1].t) / 2, a: 0 });
+    if (r[0] === r[1] || r[1] === S.beats.length - 1) add.push({ t: S.beats[r[1]].t + medianIbi() / 2, a: 0 });
+    S.beats.push(...add);
+  });
+  S.sel = [r[0], Math.min(S.beats.length - 1, r[0] + 2 * (r[1] - r[0]) + 1)];
+}
+function halveBeats() {
+  const r = selRange(); if (!r) return;
+  edit(() => { S.beats = S.beats.filter((b, k) => k < r[0] || k > r[1] || (k - r[0]) % 2 === 0 || b.a); });
+  S.sel = null;
+}
+
+window.addEventListener("keydown", ev => {
+  if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA" || ev.target.tagName === "SELECT") {
+    if (ev.key === "Escape") ev.target.blur();
+    return;
+  }
+  const k = ev.key, ctrl = ev.ctrlKey || ev.metaKey;
+  if (ctrl && k.toLowerCase() === "s") { ev.preventDefault(); save(); return; }
+  if (ctrl && k.toLowerCase() === "z" && !ev.shiftKey) { ev.preventDefault(); undo(); return; }
+  if (ctrl && (k.toLowerCase() === "y" || (k.toLowerCase() === "z" && ev.shiftKey))) { ev.preventDefault(); redo(); return; }
+  if (ctrl && k.toLowerCase() === "a") { ev.preventDefault(); S.sel = [0, S.beats.length - 1]; return; }
+  if (!S.data) return;
+  const r = selRange();
+  switch (true) {
+    case k === " ": ev.preventDefault(); S.playing ? stop() : play(); break;
+    case /^[1-8]$/.test(k): pin(parseInt(k)); break;
+    case k.toLowerCase() === "x": if (r) edit(() => { for (let i = r[0]; i <= r[1]; i++) S.beats[i].a = 0; }); break;
+    case k === "Delete" || k === "Backspace":
+      if (r) { edit(() => S.beats.splice(r[0], r[1] - r[0] + 1)); S.sel = null; } break;
+    case k === "[" || k === "]" || k === "{" || k === "}": {
+      if (!r) break; const step = (k === "[" || k === "]") ? 0.01 : 0.001, sgn = (k === "[" || k === "{") ? -1 : 1;
+      edit(() => { for (let i = r[0]; i <= r[1]; i++) S.beats[i].t += sgn * step; }); break; }
+    case k.toLowerCase() === "n": snapToPeaks(); break;
+    case k.toLowerCase() === "h": if (r) { const hb = (k === "H" ? -1 : 1) * medianIbi() / 2; edit(() => { for (let i = r[0]; i <= r[1]; i++) S.beats[i].t += hb; }); } break;
+    case k.toLowerCase() === "u": regionKey(k === "U"); break;
+    case k === "d": doubleBeats(); break;
+    case k === "D": halveBeats(); break;
+    case k === "ArrowLeft" || k === "ArrowRight": {
+      ev.preventDefault(); const d = k === "ArrowLeft" ? -1 : 1;
+      if (r) { const i = Math.max(0, Math.min(S.beats.length - 1, (d < 0 ? r[0] : r[1]) + d));
+               S.sel = ev.shiftKey ? [Math.min(r[0], i), Math.max(r[1], i)] : [i, i];
+               const bt = S.beats[i].t; if (bt < S.view.start || bt > S.view.start + S.view.span) S.view.start = Math.max(0, bt - S.view.span / 2);
+               if (!S.playing) S.playhead = bt; }
+      else seek(now() + d * 5);
+      break; }
+    case k === "+" || k === "=": zoom(0.8); break;
+    case k === "-" || k === "_": zoom(1.25); break;
+    case k === "v": edit(() => S.reviewed = Math.max(S.reviewed, now())); break;
+    case k === "V": edit(() => S.reviewed = duration()); break;
+    case k.toLowerCase() === "c": toggleClicks(); break;
+    case k === "Escape": if (S.pendingU !== null) { S.pendingU = null; setStatus(S.dirty ? "unsaved changes" : "–", S.dirty ? "dirty" : ""); } else S.sel = null; break;
+  }
+});
+
+function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); }
+function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); }
+function toggleClicks() { S.clicks = !S.clicks; $("clicks").textContent = S.clicks ? "Clicks on" : "Clicks off"; $("clicks").classList.toggle("on", S.clicks); }
+
+async function save() {
+  if (!S.key) return;
+  if (S.reviewed <= 0) {
+    if (confirm("Nothing is marked as reviewed yet, so these marks won't be used for evaluation or training.\n\n" +
+                "OK = mark the WHOLE track as reviewed and save\nCancel = save as a draft")) { pushUndo(); S.reviewed = duration(); }
+  }
+  setStatus("saving…");
+  const body = { beats: S.beats.map(b => [Math.round(b.t * 10000) / 10000, b.a]), reviewed_until: S.reviewed, unmetered: S.unmetered, notes: $("notes").value };
+  const r = await fetch(`/save?key=${S.key}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json();
+  if (d.error) { setStatus(d.error, "err"); return; }
+  S.dirty = false; setStatus(`saved ${d.updated.slice(11)}`);
+  loadTracks();
+}
+
+$("play").onclick = () => S.playing ? stop() : play();
+$("clicks").onclick = toggleClicks;
+$("undo").onclick = undo;
+$("save").onclick = save;
+$("reset").onclick = () => { if (!S.data || !confirm("Replace your marks with the model's beats?")) return;
+  edit(() => { S.beats = S.data.model.seed.map(([t, a]) => ({ t, a })); S.reviewed = 0; S.unmetered = []; S.pendingU = null; }); };
+$("speed").onchange = () => { if (S.playing) { stop(); play(); } };
+$("musicvol").oninput = () => { if (S.gain) S.gain.gain.value = parseFloat($("musicvol").value); };
+$("notes").oninput = markDirty;
+$("tracks").addEventListener("change", ev => {
+  const t = (S.trackList || []).find(x => x.name === ev.target.value);
+  if (t) { ev.target.blur(); loadTrack(t.key); }
+});
+window.addEventListener("beforeunload", ev => { if (S.dirty) { ev.preventDefault(); ev.returnValue = ""; } });
+
+window.S = S; window.now = now;  // handy from the browser console
+
+(async () => {
+  await loadTracks();
+  const key = new URLSearchParams(location.search).get("key");
+  if (key) loadTrack(key);
+  else setStatus("pick a track above");
+})();
+</script>
+</body>
+</html>

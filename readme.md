@@ -1,0 +1,69 @@
+# beattagger
+
+Tempo, genre and salsa-phrasing analysis for a music library, as a CLI plus a watcher service.
+
+```
+analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  tune / train  ->  tag
+```
+
+* **analyze**: Demucs stems -> All-In-One (beats, downbeats, sections, embeddings) -> frame-level stem
+  features. Results are cached in `BEATTAGGER_HOME`, keyed by a hash of the audio data alone, so tag edits
+  and moves don't invalidate them. **Never touches your files.**
+* Everything after that is pure numpy, runs in milliseconds, and works on the host:
+  * **Beat re-tracking.** allin1 often tracks fast salsa at half or quarter speed and switches octave
+    mid-song. The grid is re-tracked at one consistent tempo octave (`report` shows `re-tracked x2`).
+  * **Bar tracking that allows irregular bars** (2, 3, 5 or 6 beats). allin1's own tracker can't
+    represent them.
+  * **Phrasing model.** Each bar is labelled "1" (counts 1-4) or "5" (counts 5-8). A shift is wherever the
+    8-count restarts unexpectedly. Cues: section boundaries, novelty, tonic chord, vocal entries, and
+    2-bar pattern consistency. See `src/beattagger/phrasing.py`.
+* **tag** writes only when you ask it to. `--dry-run` shows what would change.
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `analyze PATHS` | GPU analysis into the cache (Docker). `-f` re-analyses. |
+| `report TRACK` | tempo, irregular bars, phrase shifts, bar-by-bar 1/5 grid. `--cues` shows cue scores, `--json` gives JSON. |
+| `listen TRACK` | plays the track with a click track (ffplay). High click = 1, mid = 5, tick = beat, low thud = irregular bar, long ping = shift. `-s 1:30 -d 30`, `--mode bars` for raw allin1 downbeats, `--right` puts clicks in one ear, `-o file.wav` writes a file, `--marked` plays your hand marks. |
+| `mark [TRACK]` | opens a local page for hand-marking beats and 8-counts. It starts from the model's grid: tap `1`/`5` on the real 1s while it plays, drag/nudge/double/halve beats, press `V` for "reviewed up to here", `U` … `U` around free-tempo stretches (left out of scoring), then Ctrl+S. Marks feed `eval` (beat F-measure, 1/5 and count accuracy) and `tune`. They will also be the training data for fine-tuning. |
+| `label TRACK` | record what you heard: `--one 0:04.3` (where a real 1 is), `--shift 2:13`, `--no-shifts`, `--correct` (the prediction is right), `--bpm 190` (fix tempo octave), `--downbeat-offset 1`. |
+| `eval` | score the phrasing model against your labels. |
+| `tune` | random-search the phrasing weights/penalties on your labels, saved to `models/phrasing.json`. |
+| `scan PATHS` | table over many cached tracks. `--shifts` lists only tracks with shifts or odd bars. |
+| `train PATHS` | learn from existing tags: genre classifier (multi-label, cross-validated by artist) and your BPM convention (your tags are half-time). Uses only already-analysed tracks unless `--analyse` is given. |
+| `tag PATHS` | write BPM (only missing or `bpm-auto` ones unless `--force-bpm`), `--genre` (only empty unless `--force-genre`), `--phrasing` (a `PHRASING` tag). `-n` is a dry run. |
+| `watch` | the service: FLAC -> Opus, analyse, tag BPM, move to the output dir. |
+| `info` | where things live and what's trained. |
+
+TRACK is a file path or part of an analysed file name, e.g. `beattagger listen "linda mujer" -s 1:10`.
+
+## Running
+
+Analysis needs the GPU image:
+
+```sh
+docker compose build
+docker compose run --rm beattagger beattagger analyze "/music/collections/Salsa - Playlist/01 - Celia Cruz - Quimbara (Remastered 2024).mp3"
+```
+
+`LIBRARY_DIR` (`.env`) is mounted read-only at `/music`. It must be a mount the Docker daemon can see
+(the NFS mount `/mnt/music/...`, not the sshfs one).
+
+Everything else also runs on the host, sharing `BEATTAGGER_HOME`:
+
+```sh
+uv tool install --editable .        # light deps only: numpy, mutagen, typer, rich
+beattagger report quimbara
+beattagger listen quimbara -s 2:15 -d 40
+```
+
+`BEATTAGGER_HOME/path_map.json` maps container paths to host paths: `{"/music": "/mnt/music/navidrome"}`.
+
+## Settings (env)
+
+* `BEATTAGGER_HOME`: cache/labels/models (default `~/.local/share/beattagger`; `/data/beattagger` in Docker).
+  `labels/` holds your annotations, so keep it.
+* `BEATTAGGER_BPM_MODE`: `auto` (default) follows the convention learned by `train`; until then it writes
+  allin1's raw estimate as before. Other values: `beat` (quarter notes) and `half`.
+* Watcher: `TAG_GENRE`, `TAG_PHRASING` (default false), `OPUS_BITRATE`, `STABLE_SECS`.

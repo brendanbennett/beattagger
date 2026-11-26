@@ -15,10 +15,31 @@ services:
         target: /data/tagged
         bind:
           create_host_path: false
+      - type: bind
+        source: ${UNCOMPRESSED_DIR}
+        target: /data/uncompressed
+        bind:
+          create_host_path: false
+      # Analyses, your labels and trained models. Share it with the host CLI via BEATTAGGER_HOME.
+      - type: bind
+        source: ${BEATTAGGER_HOME}
+        target: /data/beattagger
+      # Your library, read-only, for `docker compose run --rm beattagger beattagger analyze /music/...`
+      - type: bind
+        source: ${LIBRARY_DIR}
+        target: /music
+        read_only: true
+      # Downloaded model weights (allin1, demucs) so they survive rebuilds.
+      - models:/models
     environment:
       - INPUT_DIR=/data/download
       - OUTPUT_DIR=/data/tagged
-      - STABLE_SECS=5   # seconds of inactivity before a file is considered fully written
+      - UNCOMPRESSED_DIR=/data/uncompressed
+      - OPUS_BITRATE=192
+      - STABLE_SECS=5          # seconds of inactivity before a file is considered fully written
+      - BEATTAGGER_BPM_MODE=${BPM_MODE:-auto}   # beat | half | auto (learned by `beattagger train`)
+      - TAG_GENRE=${TAG_GENRE:-false}           # tag genre on new downloads (needs `beattagger train`)
+      - TAG_PHRASING=${TAG_PHRASING:-false}     # write a PHRASING tag on new downloads
     deploy:
       resources:
         reservations:
@@ -26,3 +47,6 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+
+volumes:
+  models:

@@ -1,3 +1,8 @@
 .env
 download/
 tagged/
+uncompressed/
+beattagger-data/
+__pycache__/
+*.egg-info/
+build/
