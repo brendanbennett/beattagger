@@ -29,7 +29,7 @@ services:
         source: ${LIBRARY_DIR}
         target: /music
         read_only: true
-      # Downloaded model weights (allin1, demucs) so they survive rebuilds.
+      # Downloaded model weights (allin1, demucs, Beat This!) so they survive rebuilds.
       - models:/models
     environment:
       - INPUT_DIR=/data/download
@@ -38,6 +38,7 @@ services:
       - OPUS_BITRATE=192
       - STABLE_SECS=5          # seconds of inactivity before a file is considered fully written
       - BEATTAGGER_BPM_MODE=${BPM_MODE:-auto}   # beat | half | auto (learned by `beattagger train`)
+      - BEATTAGGER_BEAT_MODEL=${BEAT_MODEL:-allin1}   # allin1 | beatthis: which model drives the beat grid
       - TAG_GENRE=${TAG_GENRE:-false}           # tag genre on new downloads (needs `beattagger train`)
       - TAG_PHRASING=${TAG_PHRASING:-false}     # write a PHRASING tag on new downloads
     deploy:

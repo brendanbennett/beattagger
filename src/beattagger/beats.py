@@ -163,13 +163,16 @@ def pulse_envelope(onsets: np.ndarray, row_weights: dict | None = None) -> np.nd
     return np.clip(env / max(sum(abs(v) for v in w.values()), 1e-9), 0, None)
 
 
-def track_beats(arrays: dict, allin1_beats: np.ndarray, *, max_bpm: float = 260.0, octave_ratio: float = 0.5,
+def track_beats(arrays: dict, model_beats: np.ndarray, *, act_beat: np.ndarray | None = None,
+                max_bpm: float = 260.0, octave_ratio: float = 0.5,
                 onset_weight: float = 0.5, tempo_factor: float | None = None,
                 source: str = "retrack", row_weights: dict | None = None) -> BeatGrid:
-    allin1_beats = np.asarray(allin1_beats, dtype=float)
+    """`model_beats` / `act_beat`: the beat model's own beats and activation (allin1's by default).
+    source "allin1" (or "raw") returns the model's beats unchanged."""
+    allin1_beats = np.asarray(model_beats, dtype=float)
     a_bpm = 60 / np.median(np.diff(allin1_beats)) if len(allin1_beats) > 1 else float("nan")
-    act = arrays.get("act_beat")
-    if source == "allin1" or act is None:
+    act = act_beat if act_beat is not None else arrays.get("act_beat")
+    if source in ("allin1", "raw") or act is None:
         return BeatGrid(allin1_beats, float(a_bpm), "allin1")
     act = np.asarray(act, dtype=float)
     if tempo_factor:  # manual override: a multiple of allin1's tempo

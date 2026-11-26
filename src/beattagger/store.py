@@ -24,6 +24,10 @@ from .audio import audio_hash
 SCHEMA_VERSION = 1
 
 
+class MissingAnalysis(RuntimeError):
+    """The cached analysis lacks something the current settings need (e.g. Beat This! results)."""
+
+
 @dataclass
 class Track:
     key: str
@@ -42,6 +46,27 @@ class Track:
     @property
     def downbeats(self) -> np.ndarray:
         return np.asarray(self.meta["downbeats"], dtype=float)
+
+    # ---- the selected beat model (config.BEAT_MODEL) ----------------------------------------------
+    def _need_beat_this(self) -> bool:
+        if config.BEAT_MODEL != "beatthis":
+            return False
+        if "bt_beats" not in self.meta:
+            raise MissingAnalysis(f"{self.name} has no Beat This! analysis yet. Run `beattagger analyze` on it "
+                                  "(or `beattagger analyze --cached`): only the Beat This! pass runs.")
+        return True
+
+    @property
+    def model_beats(self) -> np.ndarray:
+        return np.asarray(self.meta["bt_beats"], dtype=float) if self._need_beat_this() else self.beats
+
+    @property
+    def model_downbeats(self) -> np.ndarray:
+        return np.asarray(self.meta["bt_downbeats"], dtype=float) if self._need_beat_this() else self.downbeats
+
+    def act(self, kind: str) -> np.ndarray | None:
+        """Frame-level (100 fps) "beat" or "downbeat" activation of the selected beat model."""
+        return self.arrays.get(("bt_" if self._need_beat_this() else "act_") + kind)
 
     @property
     def segments(self) -> list[dict]:
@@ -162,6 +187,17 @@ class Store:
         (d / "analysis.json.tmp").write_text(json.dumps(meta, indent=1))
         (d / "analysis.json.tmp").replace(d / "analysis.json")
         return Track(key=key, dir=d, meta=meta, path=path)
+
+    def update(self, track: Track, meta: dict, arrays: dict[str, np.ndarray]) -> Track:
+        """Add results to an existing analysis (e.g. a later Beat This! pass) without redoing the rest."""
+        d = track.dir
+        merged = {**track.arrays, **arrays}
+        np.savez_compressed(d / "arrays.tmp.npz", **merged)
+        (d / "arrays.tmp.npz").replace(d / "arrays.npz")
+        new_meta = {**track.meta, **meta}
+        (d / "analysis.json.tmp").write_text(json.dumps(new_meta, indent=1))
+        (d / "analysis.json.tmp").replace(d / "analysis.json")
+        return Track(key=track.key, dir=d, meta=new_meta, path=track.path)
 
     def remember_path(self, track: Track, path: Path) -> None:
         """Record another path (e.g. after the watcher moves a file) on an existing analysis."""

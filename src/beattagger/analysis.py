@@ -1,4 +1,5 @@
-"""Heavy analysis: Demucs stems -> All-In-One (beats, downbeats, sections, embeddings) -> beat-synchronous features.
+"""Heavy analysis: Demucs stems -> All-In-One (beats, downbeats, sections, embeddings) -> beat-synchronous features,
+plus Beat This! (beats, downbeats) on the full mix as an alternative beat model (see config.BEAT_MODEL).
 
 Only this module needs torch / allin1 / madmom / librosa; everything downstream works from the stored results.
 """
@@ -34,6 +35,7 @@ def require_heavy_deps() -> None:
     os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
     try:
         import allin1  # noqa: F401
+        import beat_this  # noqa: F401
         import librosa  # noqa: F401
         import torch  # noqa: F401
     except ImportError as e:
@@ -67,6 +69,7 @@ def analyse(paths: list[Path], store: Store, *, device: str | None = None, batch
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     with _quiet(not verbose):
         model = load_pretrained_model(model_name="harmonix-all", device=device)
+    bt_model = load_beat_this(device)
 
     tmp_root = store.home / "tmp"
     tmp_root.mkdir(exist_ok=True)
@@ -100,6 +103,9 @@ def analyse(paths: list[Path], store: Store, *, device: str | None = None, batch
                                             include_activations=True, include_embeddings=True)
                     t0 = time.time()
                     meta, arrays = _package(p, res, stem_dir)
+                    bt_meta, bt_arrays = beat_this(p, bt_model, arrays["act_beat"].shape[-1])
+                    meta.update(bt_meta)
+                    arrays.update(bt_arrays)
                     meta["feature_seconds"] = round(time.time() - t0, 1)
                     track = store.save(p, meta, arrays)
                     if on_done:
@@ -109,6 +115,53 @@ def analyse(paths: list[Path], store: Store, *, device: str | None = None, batch
                         on_done(p, None, e)
         if device == "cuda":
             torch.cuda.empty_cache()
+
+
+BEAT_THIS_CHECKPOINT = "final0"  # trained on all of Beat This!'s data except GTZAN
+BEAT_THIS_FPS = 50
+
+
+def load_beat_this(device: str):
+    from beat_this.inference import Audio2Frames
+    return Audio2Frames(BEAT_THIS_CHECKPOINT, device=device)
+
+
+def beat_this(path: Path, model, T: int) -> tuple[dict, dict]:
+    """Beat This! beats/downbeats (minimal peak-picking, no DBN) and its activations resampled to FPS, T frames."""
+    import torch
+    from beat_this.model.postprocessor import Postprocessor
+
+    sr = 22050
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(sr),
+                          "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    beat_logits, db_logits = model(np.frombuffer(raw, np.float32), sr)
+    beats, downbeats = Postprocessor(type="minimal", fps=BEAT_THIS_FPS)(beat_logits, db_logits)
+    act = lambda x: _to_fps(torch.sigmoid(x).cpu().numpy(), BEAT_THIS_FPS, T).astype(np.float16)  # noqa: E731
+    meta = {"bt_beats": [round(float(b), 4) for b in beats],
+            "bt_downbeats": [round(float(b), 4) for b in downbeats],
+            "bt_model": f"beat_this/{BEAT_THIS_CHECKPOINT}"}
+    return meta, {"bt_beat": act(beat_logits), "bt_downbeat": act(db_logits)}
+
+
+def add_beat_this(tracks: list[Track], store: Store, *, device: str | None = None,
+                  on_done: Callable[[Path, Track | None, Exception | None], None] | None = None) -> None:
+    """Add Beat This! results to already-analysed tracks (no Demucs / allin1 re-run)."""
+    os.environ.setdefault("TQDM_DISABLE", "1")
+    import torch
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    model = load_beat_this(device)
+    for t in tracks:
+        path = t.path if t.path is not None and t.path.exists() else t.local_path()
+        try:
+            if path is None:
+                raise FileNotFoundError(f"audio not found here: {t.meta.get('paths')}")
+            meta, arrays = beat_this(path, model, t.arrays["act_beat"].shape[-1])
+            new = store.update(t, meta, arrays)
+            if on_done:
+                on_done(path, new, None)
+        except Exception as e:
+            if on_done:
+                on_done(path or Path(t.name), None, e)
 
 
 def _demix(paths: list[Path], out: Path, device: str, verbose: bool) -> list[Path]:

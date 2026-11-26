@@ -7,7 +7,7 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
 ```
 
 * **analyze**: Demucs stems -> All-In-One (beats, downbeats, sections, embeddings) -> frame-level stem
-  features. Results are cached in `BEATTAGGER_HOME`, keyed by a hash of the audio data alone, so tag edits
+  features, plus [Beat This!](https://github.com/CPJKU/beat_this) beats/downbeats on the full mix. Results are cached in `BEATTAGGER_HOME`, keyed by a hash of the audio data alone, so tag edits
   and moves don't invalidate them. **Never touches your files.**
 * Everything after that is pure numpy, runs in milliseconds, and works on the host:
   * **Beat re-tracking.** allin1 often tracks fast salsa at half or quarter speed and switches octave
@@ -23,7 +23,7 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
 
 | command | what it does |
 |---|---|
-| `analyze PATHS` | GPU analysis into the cache (Docker). `-f` re-analyses. |
+| `analyze PATHS` | GPU analysis into the cache (Docker). `-f` re-analyses. Cached tracks from before Beat This! was added only get that pass; `--cached` does it for every cached track. |
 | `report TRACK` | tempo, irregular bars, phrase shifts, bar-by-bar 1/5 grid. `--cues` shows cue scores, `--json` gives JSON. |
 | `listen TRACK` | plays the track with a click track (ffplay). High click = 1, mid = 5, tick = beat, low thud = irregular bar, long ping = shift. `-s 1:30 -d 30`, `--mode bars` for raw allin1 downbeats, `--right` puts clicks in one ear, `-o file.wav` writes a file, `--marked` plays your hand marks. |
 | `mark [TRACK]` | opens a local page for hand-marking beats and 8-counts. It starts from the model's grid: tap `1`/`5` on the real 1s while it plays, drag/nudge/double/halve beats, press `V` for "reviewed up to here", `U` … `U` around free-tempo stretches (left out of scoring), then Ctrl+S. Marks feed `eval` (beat F-measure, 1/5 and count accuracy) and `tune`. They will also be the training data for fine-tuning. |
@@ -64,6 +64,9 @@ beattagger listen quimbara -s 2:15 -d 40
 
 * `BEATTAGGER_HOME`: cache/labels/models (default `~/.local/share/beattagger`; `/data/beattagger` in Docker).
   `labels/` holds your annotations, so keep it.
+* `BEATTAGGER_BEAT_MODEL`: `allin1` (default) or `beatthis`: which model's beats, downbeats and activations
+  drive the beat grid, bars, phrasing and the marking page. allin1 still supplies sections and embeddings either
+  way. Override per command with `beattagger --beat-model beatthis eval`.
 * `BEATTAGGER_BPM_MODE`: `auto` (default) follows the convention learned by `train`; until then it writes
   allin1's raw estimate as before. Other values: `beat` (quarter notes) and `half`.
 * Watcher: `TAG_GENRE`, `TAG_PHRASING` (default false), `OPUS_BITRATE`, `STABLE_SECS`.

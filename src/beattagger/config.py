@@ -18,6 +18,13 @@ HOME = _env_path("BEATTAGGER_HOME", "~/.local/share/beattagger")
 #   "auto"  learned from your existing tags by `beattagger train` (falls back to "beat")
 BPM_MODE = os.environ.get("BEATTAGGER_BPM_MODE", "auto")
 
+# Which model's beats, downbeats and activations drive the beat grid, bars and phrasing:
+#   "allin1"    All-In-One (trained on pop; also provides sections and embeddings, which are always used)
+#   "beatthis"  Beat This! (CPJKU, 2024), run on the full mix alongside allin1
+# Both are stored at analysis time, so switching needs no re-analysis.
+BEAT_MODELS = ("allin1", "beatthis")
+BEAT_MODEL = os.environ.get("BEATTAGGER_BEAT_MODEL", "allin1")
+
 
 def home() -> Path:
     HOME.mkdir(parents=True, exist_ok=True)

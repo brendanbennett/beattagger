@@ -26,6 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import config
 from .beats import BeatGrid, track_beats
 from .features import beat_sync
 from .meter import Bars, track_bars
@@ -310,10 +311,12 @@ def analyse_phrasing(track: Track, params: PhraseParams | None = None, *, downbe
 
     grid = beat_grid(track, p)
     feats = beat_sync(a, grid.beats)
-    bars = track_bars(grid.beats, a.get("act_downbeat"), fixed_downbeats=track.downbeats,
+    bars = track_bars(grid.beats, track.act("downbeat"), fixed_downbeats=track.model_downbeats,
                       short_bar_cost=p.short_bar_cost, long_bar_cost=p.long_bar_cost,
                       allow_irregular=allow_irregular)
-    offset = downbeat_offset + (p.bar_offset_fast if grid.factor >= 1.5 else p.bar_offset)
+    # bar_offset_fast corrects an allin1 habit (see PhraseParams); Beat This!'s downbeats don't need it.
+    fast = grid.factor >= 1.5 and config.BEAT_MODEL == "allin1"
+    offset = downbeat_offset + (p.bar_offset_fast if fast else p.bar_offset)
     if offset:
         bars = _offset_bars(bars, offset)
     n = len(bars)
@@ -355,10 +358,12 @@ def beat_grid(track: Track, p: PhraseParams | None = None) -> BeatGrid:
     """Beat times used for everything downstream. A label {"bpm": N} forces the tempo octave."""
     p = p or PhraseParams()
     lab_bpm = track.labels.get("bpm")
-    a_bpm = 60 / np.median(np.diff(track.beats)) if len(track.beats) > 1 else None
+    mb = track.model_beats
+    a_bpm = 60 / np.median(np.diff(mb)) if len(mb) > 1 else None
     factor = (lab_bpm / a_bpm) if (lab_bpm and a_bpm) else None
-    return track_beats(track.arrays, track.beats, max_bpm=p.max_bpm, octave_ratio=p.octave_ratio,
-                       onset_weight=p.onset_weight, tempo_factor=factor, source=p.beat_source)
+    return track_beats(track.arrays, mb, act_beat=track.act("beat"), max_bpm=p.max_bpm,
+                       octave_ratio=p.octave_ratio, onset_weight=p.onset_weight, tempo_factor=factor,
+                       source=p.beat_source)
 
 
 def _offset_bars(bars: Bars, k: int) -> Bars:

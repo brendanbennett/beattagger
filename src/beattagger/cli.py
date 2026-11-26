@@ -15,7 +15,7 @@ from rich.text import Text
 
 from . import config
 from .phrasing import PhraseParams, Phrasing, analyse_phrasing, evaluate, fmt_time
-from .store import Store, Track
+from .store import MissingAnalysis, Store, Track
 
 app = typer.Typer(
     help="Tempo, genre and salsa-phrasing analysis for your music library.\n\n"
@@ -27,6 +27,16 @@ console = Console(highlight=False)
 err = Console(stderr=True, highlight=False)
 
 PathsArg = typer.Argument(..., help="Audio files or directories (searched recursively).")
+
+
+@app.callback()
+def _options(beat_model: Optional[str] = typer.Option(
+        None, "--beat-model", metavar="allin1|beatthis",
+        help="Beat model for the grid, bars and phrasing (default: $BEATTAGGER_BEAT_MODEL, else allin1).")):
+    if beat_model:
+        if beat_model not in config.BEAT_MODELS:
+            raise typer.BadParameter(f"must be one of {', '.join(config.BEAT_MODELS)}", param_hint="--beat-model")
+        config.BEAT_MODEL = beat_model
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -91,6 +101,9 @@ def _find(paths: List[Path]) -> list[Path]:
 
 def run_analysis(store: Store, files: list[Path], force: bool = False, batch: int = 4) -> None:
     todo = [f for f in files if force or not store.has(f)]
+    # Cached, but from before Beat This! was added: run just that pass.
+    cached = [store.load(f) for f in files if f not in todo]
+    add_beat_this_to(store, [t for t in cached if t is not None and "bt_beats" not in t.meta])
     if not todo:
         return
     from .analysis import analyse
@@ -117,13 +130,42 @@ def run_analysis(store: Store, files: list[Path], force: bool = False, batch: in
 # analyze
 
 
+def add_beat_this_to(store: Store, tracks: list[Track]) -> None:
+    if not tracks:
+        return
+    from .analysis import add_beat_this
+    console.print(f"Adding Beat This! to [b]{len(tracks)}[/] already-analysed track(s)")
+    with Progress(TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn(), TimeElapsedColumn(),
+                  console=console, transient=False) as prog:
+        task = prog.add_task("beat this", total=len(tracks))
+
+        def done(path, track, exc):
+            prog.advance(task)
+            if exc is not None:
+                prog.console.print(f"  [red]x[/] {path.name}: {exc}")
+            else:
+                prog.console.print(f"  [green]ok[/] {path.name}  [dim]{len(track.meta['bt_beats'])} beats[/]")
+
+        add_beat_this(tracks, store, on_done=done)
+
+
 @app.command()
-def analyze(paths: List[Path] = PathsArg,
+def analyze(paths: Optional[List[Path]] = typer.Argument(None, help="Audio files or directories (searched recursively)."),
             force: bool = typer.Option(False, "--force", "-f", help="Re-analyse even if cached."),
+            cached: bool = typer.Option(False, "--cached", help="Add Beat This! to every cached track missing it."),
             batch: int = typer.Option(4, help="Tracks per Demucs batch (temporary stems use ~200MB each).")):
-    """Run the neural analysis (GPU) and cache it. Doesn't touch your files."""
+    """Run the neural analysis (GPU) and cache it. Doesn't touch your files.
+
+    Cached tracks analysed before Beat This! was added only get the (quick) Beat This! pass.
+    """
     store = Store()
-    run_analysis(store, _find(paths), force=force, batch=batch)
+    if cached:
+        add_beat_this_to(store, [t for t in store.all_tracks() if "bt_beats" not in t.meta])
+    if paths:
+        run_analysis(store, _find(paths), force=force, batch=batch)
+    elif not cached:
+        err.print("[red]Give audio files/directories, or --cached.[/]")
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -172,7 +214,7 @@ def report(track_ref: str = typer.Argument(..., metavar="TRACK", help="File path
            grid: bool = typer.Option(True, help="Show the bar-by-bar 1/5 grid."),
            cues: bool = typer.Option(False, help="Show per-bar cue scores (for debugging the phrasing model)."),
            fixed_meter: bool = typer.Option(False, help="Use allin1's fixed 4/4 downbeats instead of re-tracking."),
-           allin1_beats: bool = typer.Option(False, help="Use allin1's raw beats instead of re-tracking the tempo."),
+           allin1_beats: bool = typer.Option(False, help="Use the beat model's raw beats instead of re-tracking the tempo."),
            as_json: bool = typer.Option(False, "--json", help="Machine-readable output.")):
     """Tempo, sections, irregular bars and phrase shifts for one track."""
     from . import tags as tagmod
@@ -207,10 +249,13 @@ def report(track_ref: str = typer.Argument(..., metavar="TRACK", help="File path
     console.rule(f"[b]{t.name}")
     g = ph.grid
     tempo = f"[b]{g.bpm:.1f}[/] bpm"
+    bm = config.BEAT_MODEL
     if g.source == "retrack" and abs(np.log2(max(g.factor, 1e-3))) > 0.2:
-        tempo += f" [dim](allin1 said {t.bpm:.0f}: re-tracked x{g.factor:.2g})[/]"
+        tempo += f" [dim]({bm} said {g.bpm / g.factor:.0f}: re-tracked x{g.factor:.2g})[/]"
     elif g.source == "allin1":
-        tempo += " [dim](allin1 beats)[/]"
+        tempo += f" [dim]({bm} beats)[/]"
+    if bm != "allin1":
+        tempo += f" [dim]beat model: {bm}[/]"
     if ti and ti.bpm:
         tempo += f"   tag: {ti.bpm:g}{' (auto)' if ti.bpm_is_auto else ''}"
     from .learn import tag_bpm
@@ -680,7 +725,11 @@ def info():
 
 
 def main():
-    app()
+    try:
+        app()
+    except MissingAnalysis as e:
+        err.print(f"[red]{e}[/]")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

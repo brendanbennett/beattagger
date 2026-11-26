@@ -43,7 +43,7 @@ def genre_features(track: Track) -> np.ndarray:
     rows_n = 6
     pat = np.zeros((rows_n, 16))
     if on is not None and on.shape[1] >= 8 and on.shape[0] == rows_n:
-        bars = track_bars(grid.beats, a.get("act_downbeat"))
+        bars = track_bars(grid.beats, track.act("downbeat"))
         rows = [on[:, s:s + 4, :].reshape(rows_n, 16) for s, L in zip(bars.starts, bars.lengths)
                 if L == 4 and s + 4 <= on.shape[1]]
         if rows:

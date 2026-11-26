@@ -28,10 +28,11 @@ def _track_data(store: Store, key: str, params) -> dict:
     ph = analyse_phrasing(t, params)
     a = t.arrays
     on = a.get("fr_onsets")
+    ab, ad = t.act("beat"), t.act("downbeat")
     act = {
         "fps": 100,
-        "beat": np.round(np.asarray(a["act_beat"], float), 3).tolist() if "act_beat" in a else [],
-        "downbeat": np.round(np.asarray(a["act_downbeat"], float), 3).tolist() if "act_downbeat" in a else [],
+        "beat": np.round(np.asarray(ab, float), 3).tolist() if ab is not None else [],
+        "downbeat": np.round(np.asarray(ad, float), 3).tolist() if ad is not None else [],
         "onset": (np.round(np.clip(np.asarray(on, float)[1:4].mean(0), 0, 2), 3).tolist() if on is not None else []),
     }
     lab = t.labels

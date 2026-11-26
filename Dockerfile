@@ -54,6 +54,10 @@ RUN pip install --no-cache-dir \
         mutagen \
         watchdog
 
+# Beat This! (alternative beat model, BEATTAGGER_BEAT_MODEL=beatthis). Weights download to TORCH_HOME on first use.
+RUN pip install --no-cache-dir einops rotary-embedding-torch soxr \
+        "beat_this @ git+https://github.com/CPJKU/beat_this.git@b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c"
+
 # beattagger's own dependencies (cheap layer, kept separate from the heavy ones above)
 RUN pip install --no-cache-dir "typer>=0.12" "rich>=13" "scikit-learn>=1.3" joblib "librosa>=0.10"
 
