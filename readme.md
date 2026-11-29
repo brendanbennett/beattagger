@@ -14,9 +14,13 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
     mid-song. The grid is re-tracked at one consistent tempo octave (`report` shows `re-tracked x2`).
   * **Bar tracking that allows irregular bars** (2, 3, 5 or 6 beats). allin1's own tracker can't
     represent them.
-  * **Phrasing model.** Each bar is labelled "1" (counts 1-4) or "5" (counts 5-8). A shift is wherever the
-    8-count restarts unexpectedly. Cues: section boundaries, novelty, tonic chord, vocal entries, and
-    2-bar pattern consistency. See `src/beattagger/phrasing.py`.
+  * **Learned 8-count model** (once trained with `train-phrase`). A small dilated-conv network reads per-beat
+    features: bass and piano constant-Q chroma for each half beat (so the tumbao's anticipated roots show),
+    per-stem onsets and loudness, and both beat models' activations. It predicts the count 1-8 of every beat. A
+    Viterbi decoder then keeps the counts advancing and charges for shifts. See `src/beattagger/phrase_net.py`.
+  * **Hand-tuned phrasing model** (the fallback). Each bar is labelled "1" (counts 1-4) or "5" (counts 5-8). A
+    shift is wherever the 8-count restarts unexpectedly. Cues: section boundaries, novelty, tonic chord, vocal
+    entries, and 2-bar pattern consistency. See `src/beattagger/phrasing.py`.
 * **tag** writes only when you ask it to. `--dry-run` shows what would change.
 
 ## Commands
@@ -28,8 +32,10 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
 | `listen TRACK` | plays the track with a click track (ffplay). High click = 1, mid = 5, tick = beat, low thud = irregular bar, long ping = shift. `-s 1:30 -d 30`, `--mode bars` for raw allin1 downbeats, `--right` puts clicks in one ear, `-o file.wav` writes a file, `--marked` plays your hand marks. |
 | `mark [TRACK]` | opens a local page for hand-marking beats and 8-counts. It starts from the model's grid: tap `1`/`5` on the real 1s while it plays, drag/nudge/double/halve beats, press `V` for "reviewed up to here", `U` … `U` around free-tempo stretches (left out of scoring), then Ctrl+S. Marks feed `eval` (beat F-measure, 1/5 and count accuracy) and `tune`. They will also be the training data for fine-tuning. |
 | `label TRACK` | record what you heard: `--one 0:04.3` (where a real 1 is), `--shift 2:13`, `--no-shifts`, `--correct` (the prediction is right), `--bpm 190` (fix tempo octave), `--downbeat-offset 1`. |
-| `eval` | score the phrasing model against your labels. |
-| `tune` | random-search the phrasing weights/penalties on your labels, saved to `models/phrasing.json`. |
+| `features [TRACK]` | recompute the stem features (bass/piano chroma, onsets, loudness) without re-running allin1. `--labelled` does every marked track, and `--stale` does every track with old features. Uses cached stems, or runs Demucs (GPU) and caches them (about 10 MB per track). |
+| `train-phrase` | train the learned 8-count model on your marked tracks and save it to `models/phrase_net.npz`. First it runs leave-one-track-out cross-validation against the cue model on both beat models (`--no-cv` skips it). `--curve` plots held-out accuracy against the number of training tracks. Needs torch: run it in Docker (GPU), or with `uv run --extra nn`. |
+| `eval` | score the phrasing model against your labels (the learned one when it's trained). |
+| `tune` | random-search the hand-tuned cue model's weights/penalties on your labels, saved to `models/phrasing.json`. |
 | `scan PATHS` | table over many cached tracks. `--shifts` lists only tracks with shifts or odd bars. |
 | `train PATHS` | learn from existing tags: genre classifier (multi-label, cross-validated by artist) and your BPM convention (your tags are half-time). Uses only already-analysed tracks unless `--analyse` is given. |
 | `tag PATHS` | write BPM (only missing or `bpm-auto` ones unless `--force-bpm`), `--genre` (only empty unless `--force-genre`), `--phrasing` (a `PHRASING` tag). `-n` is a dry run. |
@@ -67,6 +73,9 @@ beattagger listen quimbara -s 2:15 -d 40
 * `BEATTAGGER_BEAT_MODEL`: `allin1` (default) or `beatthis`: which model's beats, downbeats and activations
   drive the beat grid, bars, phrasing and the marking page. allin1 still supplies sections and embeddings either
   way. Override per command with `beattagger --beat-model beatthis eval`.
+* Phrasing method (`models/phrasing.json`, `"method"`): `auto` (default) uses the learned model when
+  `models/phrase_net.npz` exists and the track has new features (`features_version` 2), and the cue model
+  otherwise. `cues` and `net` force one of them.
 * `BEATTAGGER_BPM_MODE`: `auto` (default) follows the convention learned by `train`; until then it writes
   allin1's raw estimate as before. Other values: `beat` (quarter notes) and `half`.
 * Watcher: `TAG_GENRE`, `TAG_PHRASING` (default false), `OPUS_BITRATE`, `STABLE_SECS`.

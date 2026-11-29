@@ -30,7 +30,7 @@ from . import config
 from .beats import BeatGrid, track_beats
 from .features import beat_sync
 from .meter import Bars, track_bars
-from .store import Track
+from .store import MissingAnalysis, Track
 
 CUES = ("section", "novelty", "tonic", "vocal", "downbeat", "pattern")
 
@@ -52,10 +52,15 @@ class PhraseParams:
     beat_source: str = "retrack"     # "retrack" (consistent tempo octave) or "allin1" (raw)
     max_bpm: float = 260.0           # fastest quarter-note tempo the re-tracker will choose
     octave_ratio: float = 0.5        # how well a double tempo must be supported to be preferred
+    floor_bpm: float = 125.0         # keep doubling the re-tracked tempo while it is slower than this
     onset_weight: float = 1.0        # on-beat drum onsets vs. beat activation in the re-tracker
     bar_offset: int = 0              # move every downbeat by N beats ...
     bar_offset_fast: int = 1         # ... or by this many when allin1 tracked at half speed (fast salsa): its
                                      # "downbeat" lands on the conga accent on 8, one beat before the 1
+    method: str = "auto"             # "net" (learned counts, phrase_net.py), "cues" (this module's model), or
+                                     # "auto": net when models/phrase_net.npz exists and the track has v2 features
+    net_jump_cost: float | None = None  # net decoder: cost of any count step other than +1 (shift / odd bar);
+                                        # None = the value `train-phrase` picked by cross-validation
 
     @classmethod
     def load(cls, path: Path | None) -> "PhraseParams":
@@ -302,7 +307,8 @@ def _counts(bars: Bars, states: np.ndarray) -> np.ndarray:
 
 
 def analyse_phrasing(track: Track, params: PhraseParams | None = None, *, downbeat_offset: int | None = None,
-                     allow_irregular: bool = True) -> Phrasing:
+                     allow_irregular: bool = True, net=None) -> Phrasing:
+    """`net`: a phrase_net.PhraseNet to use instead of the saved one (cross-validation)."""
     p = params or PhraseParams()
     a = track.arrays
     labels = track.labels
@@ -310,6 +316,14 @@ def analyse_phrasing(track: Track, params: PhraseParams | None = None, *, downbe
         downbeat_offset = int(labels.get("downbeat_offset", 0))
 
     grid = beat_grid(track, p)
+    if p.method != "cues":
+        from . import phrase_net
+        net = net or phrase_net.load_model(config.home() / "models")
+        if net is not None and phrase_net.has_features(track):
+            return _net_phrasing(track, p, grid, net, downbeat_offset)
+        if p.method == "net":
+            raise MissingAnalysis(f"{track.name}: no trained phrase model or features too old "
+                                  "(run `beattagger features` and `beattagger train-phrase`)")
     feats = beat_sync(a, grid.beats)
     bars = track_bars(grid.beats, track.act("downbeat"), fixed_downbeats=track.model_downbeats,
                       short_bar_cost=p.short_bar_cost, long_bar_cost=p.long_bar_cost,
@@ -354,6 +368,34 @@ def analyse_phrasing(track: Track, params: PhraseParams | None = None, *, downbe
     return Phrasing(bars, states, counts, shifts, cues, score, phase_margin, p, grid)
 
 
+def _net_phrasing(track: Track, p: PhraseParams, grid: BeatGrid, net, downbeat_offset: int = 0) -> Phrasing:
+    from . import phrase_net
+    beats = grid.beats
+    logp = net.log_probs(phrase_net.beat_inputs(track, beats))
+    if downbeat_offset:  # manual correction: the 1 is `downbeat_offset` beats later than predicted
+        logp = np.roll(logp, downbeat_offset, axis=1)
+    jump = p.net_jump_cost if p.net_jump_cost is not None else float(net.info.get("jump_cost", 8.0))
+    counts, total = phrase_net.decode_counts(logp, jump)
+    bars = phrase_net.bars_from_counts(beats, counts, logp)
+    n = len(bars)
+    states = (counts[bars.starts] == 5).astype(int)
+    if n > 1 and counts[0] not in (1, 5):  # pickup bar: name it after the bar it leads into
+        states[0] = 1 - states[1]
+    shifts = []
+    for i in np.flatnonzero(counts[1:] != counts[:-1] % 8 + 1) + 1:
+        _, alt = phrase_net.decode_counts(logp, jump, forbid=int(i))
+        bar = int(np.searchsorted(bars.starts, i, side="right") - 1)
+        shifts.append(Shift(bar=bar, time=float(beats[i]), expected=int(counts[i - 1] % 8 + 1),
+                            actual=int(counts[i]), strength=float(alt - total)))
+    idx = np.arange(len(counts))
+    mirror = (counts + 3) % 8               # the same counts with 1 and 5 swapped (0-based)
+    phase_margin = float((logp[idx, counts - 1] - logp[idx, mirror]).sum())
+    at = bars.starts
+    cues = {"net_1": logp[at, 0], "net_5": logp[at, 4]}
+    score = logp[at, 0] - logp[at, 4]
+    return Phrasing(bars, states, counts, shifts, cues, score, phase_margin, p, grid)
+
+
 def beat_grid(track: Track, p: PhraseParams | None = None) -> BeatGrid:
     """Beat times used for everything downstream. A label {"bpm": N} forces the tempo octave."""
     p = p or PhraseParams()
@@ -362,7 +404,7 @@ def beat_grid(track: Track, p: PhraseParams | None = None) -> BeatGrid:
     a_bpm = 60 / np.median(np.diff(mb)) if len(mb) > 1 else None
     factor = (lab_bpm / a_bpm) if (lab_bpm and a_bpm) else None
     return track_beats(track.arrays, mb, act_beat=track.act("beat"), max_bpm=p.max_bpm,
-                       octave_ratio=p.octave_ratio, onset_weight=p.onset_weight, tempo_factor=factor,
+                       octave_ratio=p.octave_ratio, floor_bpm=p.floor_bpm, onset_weight=p.onset_weight, tempo_factor=factor,
                        source=p.beat_source)
 
 

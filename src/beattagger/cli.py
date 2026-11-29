@@ -99,7 +99,8 @@ def _find(paths: List[Path]) -> list[Path]:
     return files
 
 
-def run_analysis(store: Store, files: list[Path], force: bool = False, batch: int = 4) -> None:
+def run_analysis(store: Store, files: list[Path], force: bool = False, batch: int = 4,
+                 keep_stems: bool = False) -> None:
     todo = [f for f in files if force or not store.has(f)]
     # Cached, but from before Beat This! was added: run just that pass.
     cached = [store.load(f) for f in files if f not in todo]
@@ -121,7 +122,7 @@ def run_analysis(store: Store, files: list[Path], force: bool = False, batch: in
             else:
                 prog.console.print(f"  [green]ok[/] {path.name}  [dim]{track.bpm:.1f} bpm[/]")
 
-        analyse(todo, store, on_done=done, batch=batch)
+        analyse(todo, store, on_done=done, batch=batch, keep_stems=keep_stems)
     if failures:
         err.print(f"[red]{len(failures)} failed[/]")
 
@@ -153,7 +154,8 @@ def add_beat_this_to(store: Store, tracks: list[Track]) -> None:
 def analyze(paths: Optional[List[Path]] = typer.Argument(None, help="Audio files or directories (searched recursively)."),
             force: bool = typer.Option(False, "--force", "-f", help="Re-analyse even if cached."),
             cached: bool = typer.Option(False, "--cached", help="Add Beat This! to every cached track missing it."),
-            batch: int = typer.Option(4, help="Tracks per Demucs batch (temporary stems use ~200MB each).")):
+            batch: int = typer.Option(4, help="Tracks per Demucs batch (temporary stems use ~200MB each)."),
+            keep_stems: bool = typer.Option(False, help="Cache the stems (~10 MB/track) so `features` needs no GPU.")):
     """Run the neural analysis (GPU) and cache it. Doesn't touch your files.
 
     Cached tracks analysed before Beat This! was added only get the (quick) Beat This! pass.
@@ -162,10 +164,48 @@ def analyze(paths: Optional[List[Path]] = typer.Argument(None, help="Audio files
     if cached:
         add_beat_this_to(store, [t for t in store.all_tracks() if "bt_beats" not in t.meta])
     if paths:
-        run_analysis(store, _find(paths), force=force, batch=batch)
+        run_analysis(store, _find(paths), force=force, batch=batch, keep_stems=keep_stems)
     elif not cached:
         err.print("[red]Give audio files/directories, or --cached.[/]")
         raise typer.Exit(1)
+
+
+@app.command()
+def features(tracks: Optional[List[str]] = typer.Argument(None, metavar="[TRACK]...",
+                                                          help="File paths or parts of analysed file names."),
+             labelled: bool = typer.Option(False, "--labelled", help="Every track you've labelled or marked."),
+             stale: bool = typer.Option(False, "--stale", help="Every cached track with old-version features."),
+             keep_stems: bool = typer.Option(True, help="Cache the stems so the next refresh needs no GPU.")):
+    """Recompute the stem features (bass/piano chroma, onsets, loudness) of analysed tracks.
+
+    Much cheaper than `analyze -f`: allin1 and Beat This! aren't re-run. Uses cached stems if the track has
+    them, otherwise runs Demucs (GPU, so use the Docker image) and caches the stems.
+    """
+    from .analysis import FEATURES_VERSION, refresh_features
+    store = Store()
+    todo: list[Track] = [resolve_track(store, q) for q in tracks or []]
+    if labelled:
+        todo += [t for t, _ in _labelled(store)]
+    if stale:
+        todo += [t for t in store.all_tracks() if t.meta.get("features_version", 1) < FEATURES_VERSION]
+    todo = list({t.key: t for t in todo}.values())
+    if not todo:
+        err.print("[red]Nothing to do: give tracks, --labelled or --stale.[/]")
+        raise typer.Exit(1)
+    console.print(f"Recomputing features for [b]{len(todo)}[/] track(s)")
+    with Progress(TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn(), TimeElapsedColumn(),
+                  console=console, transient=False) as prog:
+        task = prog.add_task("features", total=len(todo))
+
+        def done(path, track, exc):
+            prog.advance(task)
+            if exc is not None:
+                prog.console.print(f"  [red]x[/] {path.name}: {exc}")
+            else:
+                prog.console.print(f"  [green]ok[/] {path.name}"
+                                   + ("  [dim]stems cached[/]" if track.meta.get("stems_cached") else ""))
+
+        refresh_features(todo, store, keep_stems=keep_stems, on_done=done)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -474,6 +514,148 @@ def eval_cmd(fixed_meter: bool = typer.Option(False, help="Use allin1's fixed 4/
     console.print(f"[b]score {total:.3f}[/]  {parts}")
 
 
+@app.command("train-phrase")
+def train_phrase(cv: bool = typer.Option(True, help="Leave-one-track-out cross-validation first."),
+                 curve: bool = typer.Option(False, help="Learning curve: held-out accuracy vs. training tracks."),
+                 steps: int = typer.Option(1500, help="Training steps per model."),
+                 seed: int = typer.Option(0),
+                 save: bool = typer.Option(True, help="Train on every marked track and save the model.")):
+    """Train the learned 8-count model (phrase_net) on your hand-marked tracks. Needs torch.
+
+    Cross-validation trains on all tracks but one and scores the held-out track on both beat models' grids,
+    next to the hand-tuned cue model. Tracks need new-style features (`beattagger features --labelled`).
+    """
+    from .annotation import beat_metrics
+    from .phrase_train import build_examples, save as save_net, train
+    store = Store()
+    items = _labelled(store)
+    with console.status("building training data"):
+        ex = build_examples(items)
+    old = [t.name for t, lab in items if lab.get("annotation") and t.key not in ex]
+    if old:
+        console.print(f"[yellow]Skipping {len(old)} track(s) with old features[/] (run `beattagger features "
+                      f"--labelled`): {', '.join(old)}")
+    by_key = {t.key: (t, lab) for t, lab in items if t.key in ex}
+    keys = list(by_key)
+    if len(keys) < 3:
+        console.print(f"Only {len(keys)} usable marked track(s); need at least 3.")
+        raise typer.Exit(1)
+    n_lab = sum(int((e.y >= 0).sum()) for k in keys for e in ex[k] if e.grid == "marked")
+    console.print(f"{len(keys)} tracks, {n_lab} labelled beats")
+    models = list(config.BEAT_MODELS)
+    p_net, p_cue = _phrase_params(store), _phrase_params(store)
+    p_net.method, p_cue.method = "net", "cues"
+
+    def score(t, lab, net, methods=("cues", "net"), jump=None) -> dict:
+        """{(model, method): beat_metrics + evaluate} for one held-out track."""
+        out = {}
+        saved = config.BEAT_MODEL
+        pn = PhraseParams(**{**p_net.__dict__, "net_jump_cost": jump}) if jump is not None else p_net
+        try:
+            for m in models:
+                config.BEAT_MODEL = m
+                for name, p, n in (("cues", p_cue, None), ("net", pn, net)):
+                    if name not in methods:
+                        continue
+                    ph = analyse_phrasing(t, p, net=n)
+                    out[m, name] = {**beat_metrics(lab["annotation"], ph.bars.beat_times, ph.counts),
+                                    **evaluate(ph, lab)}
+        finally:
+            config.BEAT_MODEL = saved
+        return out
+
+    def train_on(ks, s=seed):
+        return train([e for k in ks for e in ex[k]], steps=steps, seed=s)
+
+    jump_cost = None
+    if cv:
+        held = {}
+        tab = Table("held-out track", *[f"{m} {k}" for m in models for k in ("cues", "net")], "shifts true",
+                    *[f"{m} net shifts" for m in models], box=None, header_style="bold")
+        allres = []
+        with Progress(TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn(), TimeElapsedColumn(),
+                      console=console, transient=True) as prog:
+            task = prog.add_task("cross-validating", total=len(keys))
+            for k in keys:
+                t, lab = by_key[k]
+                held[k] = train_on([j for j in keys if j != k])
+                r = score(t, lab, held[k])
+                allres.append(r)
+                cell = lambda m, n: f"{r[m, n].get('downbeat_acc', 0):.2f}/{r[m, n].get('count_acc', 0):.2f}"  # noqa: E731
+                tab.add_row(t.name[:40], *[cell(m, n) for m in models for n in ("cues", "net")],
+                            str(r[models[0], "net"].get("shift_truth", "-")),
+                            *[f"{r[m, 'net'].get('shift_pred', '-')} ({r[m, 'net'].get('shift_pred_ok', '-')} ok)"
+                              for m in models])
+                prog.advance(task)
+        console.print("[b]Leave-one-track-out[/] (cells: 1/5 accuracy / count accuracy on the held-out track)")
+        console.print(tab)
+        for m in models:
+            for n in ("cues", "net"):
+                rs = [r[m, n] for r in allres]
+                w = np.array([x.get("beats_ref", 0) for x in rs], float)
+                avg = lambda f: float(np.average([x.get(f) or 0 for x in rs], weights=w))  # noqa: E731
+                tp, tr, pp = (sum(x.get(f, 0) for x in rs) for f in ("shift_tp", "shift_truth", "shift_pred"))
+                ok = sum(x.get("shift_pred_ok", 0) for x in rs)
+                console.print(f"  {m:8} {n:4}  beat_f {avg('beat_f'):.3f}  1/5 {avg('downbeat_acc'):.3f}  "
+                              f"count {avg('count_acc'):.3f}  shifts: recall {tp}/{tr}, precision {ok}/{pp}")
+
+        # The decoder's jump cost doesn't change the network, so pick it on the held-out predictions.
+        sweep = Table("jump cost", *[f"{m} {k}" for m in models for k in ("score", "count", "shifts R", "shifts P")],
+                      box=None, header_style="bold")
+        best = (-1.0, None)
+        for j in (4, 6, 8, 10, 12, 16, 20, 30):
+            rs = [score(*by_key[k], held[k], methods=("net",), jump=j) for k in keys]
+            cells, tot = [], 0.0
+            for m in models:
+                s_, parts = _score([r[m, "net"] for r in rs], [r[m, "net"] for r in rs])
+                tot += s_ / len(models)
+                cells += [f"{s_:.3f}", f"{parts['count_acc']:.3f}", f"{parts['shift_recall']:.2f}",
+                          f"{parts['shift_precision']:.2f} ({parts['shifts_pred']})"]
+            sweep.add_row(str(j), *cells)
+            if tot > best[0]:
+                best = (tot, j)
+        jump_cost = best[1]
+        console.print("[b]Decoder jump cost[/] (held-out; score as in `eval`)")
+        console.print(sweep)
+        console.print(f"Using jump cost [b]{jump_cost}[/]")
+
+    if curve:
+        rng = random.Random(seed)
+        sizes = sorted({s for s in (1, 2, 3, 4, 6, 8, 12, 16, 24, 32) if s < len(keys)} | {len(keys) - 1})
+        res: dict[int, list[dict]] = {s: [] for s in sizes}
+        with Progress(TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn(), TimeElapsedColumn(),
+                      console=console, transient=True) as prog:
+            task = prog.add_task("learning curve", total=len(sizes) * len(keys))
+            for k in keys:
+                others = [j for j in keys if j != k]
+                for s in sizes:
+                    sub = rng.sample(others, s)
+                    r = score(*by_key[k], train_on(sub, s=seed + s))
+                    res[s].append({f"{m} {n}": r[m, n] for m in models for n in ("cues", "net")}
+                                  | {"beats": r[models[0], "net"].get("beats_ref", 0)})
+                    prog.advance(task)
+        tab = Table("training tracks", *[f"{m} count acc" for m in models], *[f"{m} 1/5 acc" for m in models],
+                    box=None, header_style="bold")
+        curve_out = {}
+        for s in sizes:
+            w = np.array([x["beats"] for x in res[s]], float)
+            ca = {m: float(np.average([x[f"{m} net"].get("count_acc") or 0 for x in res[s]], weights=w)) for m in models}
+            da = {m: float(np.average([x[f"{m} net"].get("downbeat_acc") or 0 for x in res[s]], weights=w)) for m in models}
+            curve_out[s] = {"count_acc": ca, "downbeat_acc": da}
+            tab.add_row(str(s), *[f"{ca[m]:.3f}" for m in models], *[f"{da[m]:.3f}" for m in models])
+        console.print("[b]Learning curve[/] (each track held out in turn, trained on a random subset of the rest)")
+        console.print(tab)
+        (store.models_dir / "phrase_net_curve.json").write_text(json.dumps(curve_out, indent=1))
+
+    if save:
+        with console.status(f"training on all {len(keys)} tracks"):
+            model = train_on(keys)
+        f = store.models_dir / "phrase_net.npz"
+        save_net(model, f, {"tracks": [by_key[k][0].name for k in keys],
+                            **({"jump_cost": jump_cost} if jump_cost is not None else {})})
+        console.print(f"Saved [b]{f}[/]. `report`, `eval`, `mark` and `tag` now use it for tracks with new features.")
+
+
 @app.command()
 def tune(trials: int = typer.Option(200, help="Random-search trials."),
          seed: int = typer.Option(0),
@@ -486,6 +668,7 @@ def tune(trials: int = typer.Option(200, help="Random-search trials."),
         raise typer.Exit(1)
     rng = random.Random(seed)
     base = _phrase_params(store)
+    base.method = "cues"  # tune fits the cue model's weights; the learned model has its own `train-phrase`
 
     from .annotation import beat_metrics
 

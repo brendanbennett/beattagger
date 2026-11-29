@@ -28,6 +28,9 @@ DRUM_BANDS = ((0, 18), (18, 52), (52, 96))  # mel-band index ranges of a 96-band
 FEAT_SR = 22050
 FEAT_HOP = 256
 SUBDIV = 4  # 16th notes per beat
+# 1: chroma_stft (10.8 Hz bins: can't resolve bass notes). 2: constant-Q chroma for bass and "other".
+FEATURES_VERSION = 2
+STEM_CACHE_BITRATE = "64k"  # cached stems: mono Opus in tracks/<key>/stems/, ~2.5 MB per stem for 5 minutes
 
 
 def require_heavy_deps() -> None:
@@ -57,7 +60,7 @@ def _quiet(enabled: bool = True):
 
 def analyse(paths: list[Path], store: Store, *, device: str | None = None, batch: int = 4,
             on_done: Callable[[Path, Track | None, Exception | None], None] | None = None,
-            verbose: bool = False) -> None:
+            verbose: bool = False, keep_stems: bool = False) -> None:
     """Analyse `paths` (all of them; caller decides what needs doing) and save to the store."""
     require_heavy_deps()
     os.environ.setdefault("TQDM_DISABLE", "1")
@@ -91,7 +94,8 @@ def analyse(paths: list[Path], store: Store, *, device: str | None = None, batch
             except Exception as e:  # one bad file fails the demucs batch; retry individually
                 if len(chunk) > 1:
                     for p in chunk:
-                        analyse([p], store, device=device, batch=1, on_done=on_done, verbose=verbose)
+                        analyse([p], store, device=device, batch=1, on_done=on_done, verbose=verbose,
+                                keep_stems=keep_stems)
                     continue
                 if on_done:
                     on_done(chunk[0], None, e)
@@ -108,6 +112,8 @@ def analyse(paths: list[Path], store: Store, *, device: str | None = None, batch
                     arrays.update(bt_arrays)
                     meta["feature_seconds"] = round(time.time() - t0, 1)
                     track = store.save(p, meta, arrays)
+                    if keep_stems:
+                        track = store.update(track, {"stems_cached": cache_stems(stem_dir, track.dir)}, {})
                     if on_done:
                         on_done(p, track, None)
                 except Exception as e:
@@ -164,6 +170,59 @@ def add_beat_this(tracks: list[Track], store: Store, *, device: str | None = Non
                 on_done(path or Path(t.name), None, e)
 
 
+def cache_stems(stem_dir: Path, track_dir: Path) -> bool:
+    """Keep Demucs stems as small mono Opus files, so features can be recomputed without the GPU."""
+    out = track_dir / "stems"
+    out.mkdir(exist_ok=True)
+    for stem in STEMS:
+        tmp = out / f"{stem}.tmp.opus"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(stem_dir / f"{stem}.wav"), "-ac", "1",
+                        "-c:a", "libopus", "-b:a", STEM_CACHE_BITRATE, str(tmp)], check=True)
+        tmp.replace(out / f"{stem}.opus")
+    return True
+
+
+def _cached_stem_dir(track: Track) -> Path | None:
+    d = track.dir / "stems"
+    return d if all((d / f"{s}.opus").exists() for s in STEMS) else None
+
+
+def refresh_features(tracks: list[Track], store: Store, *, device: str | None = None, keep_stems: bool = True,
+                     on_done: Callable[[Path, Track | None, Exception | None], None] | None = None,
+                     verbose: bool = False) -> None:
+    """Recompute the frame features of analysed tracks (no allin1 / Beat This! re-run). Uses cached stems when
+    there are some, otherwise runs Demucs again (GPU) and, with `keep_stems`, caches the stems for next time."""
+    tmp_root = store.home / "tmp"
+    tmp_root.mkdir(exist_ok=True)
+    for t in tracks:
+        name = Path(t.name)
+        try:
+            T = t.arrays["act_beat"].shape[-1]
+            cached = _cached_stem_dir(t)
+            if cached is not None:
+                feats = frame_features(cached, T, ext="opus")
+                stems_cached = True
+            else:
+                import torch
+                device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+                path = t.path if t.path is not None and t.path.exists() else t.local_path()
+                if path is None:
+                    raise FileNotFoundError(f"audio not found here: {t.meta.get('paths')}")
+                with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+                    link = Path(tmp) / "in" / f"t0{path.suffix.lower()}"
+                    link.parent.mkdir()
+                    link.symlink_to(path.resolve())
+                    stem_dir = _demix([link], Path(tmp) / "demix", device, verbose)[0]
+                    feats = frame_features(stem_dir, T)
+                    stems_cached = cache_stems(stem_dir, t.dir) if keep_stems else False
+            new = store.update(t, {"features_version": FEATURES_VERSION, "stems_cached": stems_cached}, feats)
+            if on_done:
+                on_done(name, new, None)
+        except Exception as e:
+            if on_done:
+                on_done(name, None, e)
+
+
 def _demix(paths: list[Path], out: Path, device: str, verbose: bool) -> list[Path]:
     """Same as allin1.demix but with Demucs' progress output captured."""
     proc = subprocess.run(
@@ -190,6 +249,7 @@ def _package(path: Path, res, stem_dir: Path) -> tuple[dict, dict]:
         "model": "allin1/harmonix-all",
         "fps": FPS,
         "onset_rows": list(ONSET_ROWS),
+        "features_version": FEATURES_VERSION,
     }
     act = res.activations
     T = act["beat"].shape[-1]
@@ -224,12 +284,26 @@ def _to_fps(x: np.ndarray, src_fps: float, T: int) -> np.ndarray:
     return out.reshape(x.shape[:-1] + (T,))
 
 
-def frame_features(stem_dir: Path, T: int) -> dict:
+def _load_mono(path: Path, sr: int) -> np.ndarray:
+    """Decode any audio file to mono float32 at `sr` with ffmpeg (same path for wav stems and cached Opus)."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(sr),
+                          "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.float32).copy()
+
+
+# Constant-Q chroma ranges. Bass: E1 (41 Hz) to E5, 3 bins per semitone; at 41 Hz semitones are 2.4 Hz apart,
+# which an STFT chroma can't resolve. "other" (piano montuno, horns, guitar): C2 (65 Hz) to C8.
+CHROMA_CQT = {"bass": ("E1", 4), "other": ("C2", 6)}
+CHROMA_HOP = 512
+
+
+def frame_features(stem_dir: Path, T: int, ext: str = "wav") -> dict:
     """Frame-level (100 fps) features from the Demucs stems. Beat-synchronous versions are derived at
     runtime (see features.py), so beats can be re-tracked without re-running the GPU stage.
 
     fr_onsets:  (6 = ONSET_ROWS, T)  onset strength per stem; drums split into low/mid/high bands
-    fr_chroma:  (2 [bass, other], 12, T)
+    fr_chroma:  (2 [bass, other], 12, T)  constant-Q chroma, not normalised per frame: magnitude / the
+                track's 99th percentile, so quiet frames stay quiet (FEATURES_VERSION 2)
     fr_rms:     (4 STEMS, T)
     """
     import librosa
@@ -239,7 +313,7 @@ def frame_features(stem_dir: Path, T: int) -> dict:
     chroma = np.zeros((2, 12, T), dtype=np.float32)
     rms = np.zeros((len(STEMS), T), dtype=np.float32)
     for s, stem in enumerate(STEMS):
-        y, _ = librosa.load(stem_dir / f"{stem}.wav", sr=FEAT_SR, mono=True)
+        y = _load_mono(stem_dir / f"{stem}.{ext}", FEAT_SR)
         if stem == "drums":
             S = librosa.power_to_db(librosa.feature.melspectrogram(y=y, sr=FEAT_SR, hop_length=FEAT_HOP, n_mels=96))
             envs = librosa.onset.onset_strength_multi(S=S, sr=FEAT_SR, hop_length=FEAT_HOP,
@@ -250,9 +324,12 @@ def frame_features(stem_dir: Path, T: int) -> dict:
             env = librosa.onset.onset_strength(y=y, sr=FEAT_SR, hop_length=FEAT_HOP)
             onsets[ONSET_ROWS.index(stem)] = _to_fps(env, src_fps, T)
         rms[s] = _to_fps(librosa.feature.rms(y=y, hop_length=FEAT_HOP)[0], src_fps, T)
-        if stem in ("bass", "other"):
-            ch = librosa.feature.chroma_stft(y=y, sr=FEAT_SR, hop_length=FEAT_HOP * 2)
-            chroma[0 if stem == "bass" else 1] = _to_fps(ch, src_fps / 2, T)
+        if stem in CHROMA_CQT:
+            note, octaves = CHROMA_CQT[stem]
+            ch = librosa.feature.chroma_cqt(y=y, sr=FEAT_SR, hop_length=CHROMA_HOP, fmin=librosa.note_to_hz(note),
+                                            n_octaves=octaves, bins_per_octave=36, norm=None)
+            ch = ch / (np.percentile(ch.sum(0), 99) + 1e-9)
+            chroma[0 if stem == "bass" else 1] = _to_fps(ch, FEAT_SR / CHROMA_HOP, T)
     for r in range(len(onsets)):
         onsets[r] /= np.percentile(onsets[r], 99) + 1e-6
     return {"fr_onsets": onsets.astype(np.float16), "fr_chroma": chroma.astype(np.float16),

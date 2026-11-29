@@ -3,7 +3,9 @@
 allin1 (trained on pop) often tracks fast salsa at half or quarter speed and can switch between octaves
 mid-song. Here we:
   1. pick one tempo octave for the whole track from the periodicity of allin1's beat activation
-     (the fastest periodicity that is still well supported, capped at `max_bpm`),
+     (the fastest periodicity that is still well supported, capped at `max_bpm`), then double it while it is
+     below `floor_bpm`: on fast salsa both models often fire only every other beat, so the activation has
+     no periodicity at the real tempo at all and only a prior can recover it,
   2. follow local tempo drift around that octave with a windowed autocorrelation,
   3. place beats with a dynamic-programming tracker (Ellis 2007) on beat activation + stem onsets.
 Pure numpy, so it runs anywhere from the cached analysis.
@@ -54,9 +56,10 @@ def _peak_near(ac: np.ndarray, lag: float, tol: float = 0.08) -> tuple[float, fl
 
 
 def choose_period(act_beat: np.ndarray, *, max_bpm: float = 260.0, min_bpm: float = 50.0,
-                  octave_ratio: float = 0.5) -> tuple[float, dict]:
+                  octave_ratio: float = 0.5, floor_bpm: float = 0.0) -> tuple[float, dict]:
     """Global beat period (frames). Starts from the strongest periodicity, then moves to the double tempo
-    as long as that is still supported by at least `octave_ratio` of the slower one's autocorrelation."""
+    as long as that is still supported by at least `octave_ratio` of the slower one's autocorrelation,
+    and after that keeps doubling (unsupported) while the tempo is below `floor_bpm`."""
     max_lag = int(FPS * 60 / min_bpm)
     ac = _windowed_ac(_norm(act_beat), max_lag)
     lo = int(FPS * 60 / max_bpm)
@@ -75,6 +78,9 @@ def choose_period(act_beat: np.ndarray, *, max_bpm: float = 260.0, min_bpm: floa
             trail.append((period, strength))
         else:
             break
+    while floor_bpm and FPS * 60 / period < floor_bpm and period / 2 >= lo:
+        period /= 2
+        trail.append((period, float("nan")))
     return period, {"ac": ac, "trail": trail}
 
 
@@ -164,7 +170,7 @@ def pulse_envelope(onsets: np.ndarray, row_weights: dict | None = None) -> np.nd
 
 
 def track_beats(arrays: dict, model_beats: np.ndarray, *, act_beat: np.ndarray | None = None,
-                max_bpm: float = 260.0, octave_ratio: float = 0.5,
+                max_bpm: float = 260.0, octave_ratio: float = 0.5, floor_bpm: float = 0.0,
                 onset_weight: float = 0.5, tempo_factor: float | None = None,
                 source: str = "retrack", row_weights: dict | None = None) -> BeatGrid:
     """`model_beats` / `act_beat`: the beat model's own beats and activation (allin1's by default).
@@ -178,7 +184,7 @@ def track_beats(arrays: dict, model_beats: np.ndarray, *, act_beat: np.ndarray |
     if tempo_factor:  # manual override: a multiple of allin1's tempo
         period = FPS * 60 / (a_bpm * tempo_factor)
     else:
-        period, _ = choose_period(act, max_bpm=max_bpm, octave_ratio=octave_ratio)
+        period, _ = choose_period(act, max_bpm=max_bpm, octave_ratio=octave_ratio, floor_bpm=floor_bpm)
     nov = _norm(act)
     on = arrays.get("fr_onsets")
     if on is not None and onset_weight:
