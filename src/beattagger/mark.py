@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from . import annotation
+from .analysis import ONSET_ROWS
 from .phrasing import analyse_phrasing
 from .store import Store
 
@@ -35,6 +36,9 @@ def _track_data(store: Store, key: str, params) -> dict:
         "downbeat": np.round(np.asarray(ad, float), 3).tolist() if ad is not None else [],
         "onset": (np.round(np.clip(np.asarray(on, float)[1:4].mean(0), 0, 2), 3).tolist() if on is not None else []),
     }
+    # Per-layer onset strength from the Demucs stems (drums split into low/mid/high bands), for the layer lanes.
+    layers = ({row: np.round(np.clip(np.asarray(on[r], float), 0, 1.5), 2).tolist() for r, row in enumerate(ONSET_ROWS)}
+              if on is not None else {})
     lab = t.labels
     return {
         "key": key,
@@ -46,6 +50,7 @@ def _track_data(store: Store, key: str, params) -> dict:
         "model": {"beats": np.round(ph.bars.beat_times, 4).tolist(), "counts": ph.counts.tolist(),
                   "seed": annotation.from_model(ph.bars.beat_times, ph.counts)},
         "act": act,
+        "layers": layers,
         "annotation": lab.get("annotation"),
     }
 
