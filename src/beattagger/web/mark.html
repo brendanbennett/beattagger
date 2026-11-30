@@ -47,6 +47,8 @@
   .legend span { margin-right: 12px; }
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   #tracks { width: 320px; }
+  .navlink { color: var(--accent); text-decoration: none; padding: 4px 6px; }
+  .navlink:hover { text-decoration: underline; }
   #layers { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin: 6px 0; color: var(--dim); }
   #layers button { padding: 2px 8px; font-size: 12px; color: var(--dim); }
   #layers button.on { color: var(--text); border-color: var(--lc); box-shadow: inset 3px 0 0 var(--lc); }
@@ -55,6 +57,7 @@
 </head>
 <body>
 <header>
+  <a href="/" class="navlink" title="Analyse: browse the library, queue analysis and training">← Analyse</a>
   <input id="tracks" type="text" list="tracklist" placeholder="Search analysed tracks…">
   <datalist id="tracklist"></datalist>
   <span class="title" id="title">No track loaded</span>
@@ -710,7 +713,11 @@ $("save").onclick = save;
 $("reset").onclick = () => { if (!S.data || !confirm("Replace your marks with the model's beats?")) return;
   edit(() => { S.beats = S.data.model.seed.map(([t, a]) => ({ t, a })); S.reviewed = 0; S.unmetered = []; S.pendingU = null; }); };
 $("speed").onchange = () => { if (S.playing) { stop(); play(); } };
-$("musicvol").oninput = () => { if (S.gain) S.gain.gain.value = parseFloat($("musicvol").value); };
+try { const v = localStorage.getItem("mark.musicvol"); if (v !== null && isFinite(v)) $("musicvol").value = v; } catch (e) {}
+$("musicvol").oninput = () => {
+  if (S.gain) S.gain.gain.value = parseFloat($("musicvol").value);
+  try { localStorage.setItem("mark.musicvol", $("musicvol").value); } catch (e) {}
+};
 $("notes").oninput = markDirty;
 $("tracks").addEventListener("change", ev => {
   const t = (S.trackList || []).find(x => x.name === ev.target.value);

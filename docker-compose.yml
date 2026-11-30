@@ -3,6 +3,9 @@ services:
     build: .
     image: beattagger
     restart: unless-stopped
+    # The web app: http://localhost:8765 (Analyse + Mark). Only this machine can reach it unless BIND is changed.
+    ports:
+      - "${BIND:-127.0.0.1}:${PORT:-8765}:8765"
     user: "1000:1000"
     volumes:
       - type: bind
@@ -41,6 +44,7 @@ services:
       - BEATTAGGER_BEAT_MODEL=${BEAT_MODEL:-salsa}   # salsa | beatthis | allin1: which model drives the beat grid
       - TAG_GENRE=${TAG_GENRE:-false}           # tag genre on new downloads (needs `beattagger train`)
       - TAG_PHRASING=${TAG_PHRASING:-false}     # write a PHRASING tag on new downloads
+      - BEATTAGGER_LIBRARY=/music:/data/tagged   # folders the Analyse page can browse
     deploy:
       resources:
         reservations:

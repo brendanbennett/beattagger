@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers.polling import PollingObserver
@@ -30,13 +31,14 @@ def log(msg: str) -> None:
 class Mover:
     def __init__(self, input_dir: Path, output_dir: Path, uncompressed_dir: Path):
         self.input_dir, self.output_dir, self.uncompressed_dir = input_dir, output_dir, uncompressed_dir
+        self.log: Callable[[str], None] = log
 
     def move(self, file: Path, out_root: Path | None = None) -> Path:
         out_root = out_root or self.output_dir
         dest = out_root / file.relative_to(self.input_dir)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(file), str(dest))
-        log(f"  Moved -> {out_root.name}/{dest.relative_to(out_root)}")
+        self.log(f"  Moved -> {out_root.name}/{dest.relative_to(out_root)}")
         parent = file.parent
         while parent != self.input_dir:
             try:
@@ -57,14 +59,16 @@ class Mover:
             part.replace(dest)
         finally:
             part.unlink(missing_ok=True)
-        log(f"  Transcoded -> {self.output_dir.name}/{dest.relative_to(self.output_dir)}")
+        self.log(f"  Transcoded -> {self.output_dir.name}/{dest.relative_to(self.output_dir)}")
         return dest
 
 
-def process_batch(files: list[Path], mover: Mover, store: Store, *, genre: bool, phrasing: bool) -> None:
+def process_batch(files: list[Path], mover: Mover, store: Store, *, genre: bool, phrasing: bool,
+                  log: Callable[[str], None] = log) -> None:
     from .analysis import analyse
     from .cli import tag_files
 
+    mover.log = log
     for f in files:
         log(f"[process] {f.relative_to(mover.input_dir)}")
     to_tag: dict[Path, Path] = {}
@@ -80,7 +84,7 @@ def process_batch(files: list[Path], mover: Mover, store: Store, *, genre: bool,
     targets = list(to_tag.values())
     try:
         analyse(targets, store, on_done=lambda p, t, e: log(
-            f"  Analysis error for {p.name}: {e}" if e else f"  BPM: {t.bpm:.1f} ({p.name})"))
+            f"  x {p.name}: {e}" if e else f"  ok {p.name}  {t.bpm:.1f} bpm"))
         tag_files(store, targets, bpm=True, force_bpm=True, genre=genre, phrasing=phrasing,
                   log=lambda m: log(m.replace("[green]", "").replace("[/]", "").replace("[dim]", "")
                                      .replace("[yellow]", "")))
@@ -186,10 +190,15 @@ class AudioHandler(FileSystemEventHandler):
         self._scan(event.dest_path) if event.is_directory else self._maybe(event.dest_path)
 
 
-def run(input_dir: Path, output_dir: Path, uncompressed_dir: Path, *, genre: bool, phrasing: bool) -> None:
+def start(input_dir: Path, output_dir: Path, uncompressed_dir: Path, *, genre: bool, phrasing: bool,
+          submit: Callable[[str, Callable[[Callable[[str], None]], None], int], None] | None = None) -> PollingObserver:
+    """Start watching in the background and return the observer.
+
+    Batches go to `submit(title, fn, n_files)` when given (the web app's job queue, so they never run at the same
+    time as other GPU work); otherwise a worker thread here processes them.
+    """
     for d in (input_dir, output_dir, uncompressed_dir):
         d.mkdir(parents=True, exist_ok=True)
-    store_lock = threading.Lock()
     mover = Mover(input_dir, output_dir, uncompressed_dir)
     queue: list[Path] = []
     qlock = threading.Lock()
@@ -209,11 +218,18 @@ def run(input_dir: Path, output_dir: Path, uncompressed_dir: Path, *, genre: boo
             with qlock:
                 batch = list(queue)
                 queue.clear()
-            if batch:
-                with store_lock:
-                    process_batch(batch, mover, store, genre=genre, phrasing=phrasing)
+            if not batch:
+                continue
+            if submit is None:
+                process_batch(batch, mover, store, genre=genre, phrasing=phrasing)
+            else:
+                title = batch[0].name if len(batch) == 1 else f"{len(batch)} new downloads"
 
-    threading.Thread(target=worker, daemon=True).start()
+                def fn(say, batch=batch):
+                    process_batch(batch, mover, Store(), genre=genre, phrasing=phrasing, log=say)
+                submit(f"Watcher: {title}", fn, len(batch))
+
+    threading.Thread(target=worker, daemon=True, name="watch").start()
     tracker = StabilityTracker(enqueue, input_dir)
     observer = PollingObserver()
     observer.schedule(AudioHandler(tracker), str(input_dir), recursive=True)
@@ -223,6 +239,11 @@ def run(input_dir: Path, output_dir: Path, uncompressed_dir: Path, *, genre: boo
         if p.is_file() and p.suffix.lower() in WATCH_EXTS:
             log(f"[found]  {p.relative_to(input_dir)}")
             tracker.touch(p)
+    return observer
+
+
+def run(input_dir: Path, output_dir: Path, uncompressed_dir: Path, *, genre: bool, phrasing: bool) -> None:
+    observer = start(input_dir, output_dir, uncompressed_dir, genre=genre, phrasing=phrasing)
     try:
         while observer.is_alive():
             observer.join(timeout=1)

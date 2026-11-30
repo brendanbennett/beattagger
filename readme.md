@@ -30,7 +30,7 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
 | `analyze PATHS` | GPU analysis into the cache (Docker). `-f` re-analyses. Cached tracks from before Beat This! was added only get that pass; `--cached` does it for every cached track. |
 | `report TRACK` | tempo, irregular bars, phrase shifts, bar-by-bar 1/5 grid. `--cues` shows cue scores, `--json` gives JSON. |
 | `listen TRACK` | plays the track with a click track (ffplay). High click = 1, mid = 5, tick = beat, low thud = irregular bar, long ping = shift. `-s 1:30 -d 30`, `--mode bars` for raw allin1 downbeats, `--right` puts clicks in one ear, `-o file.wav` writes a file, `--marked` plays your hand marks. |
-| `mark [TRACK]` | opens a local page for hand-marking beats and 8-counts. It starts from the model's grid: tap `1`/`5` on the real 1s while it plays, drag/nudge/double/halve beats, press `V` for "reviewed up to here", `U` … `U` around free-tempo stretches (left out of scoring), then Ctrl+S. Marks feed `eval` (beat F-measure, 1/5 and count accuracy) and `tune`. They will also be the training data for fine-tuning. |
+| `mark [TRACK]` | opens the web app's marking page on the host (or use the Docker service's `/mark`) for hand-marking beats and 8-counts. It starts from the model's grid: tap `1`/`5` on the real 1s while it plays, drag/nudge/double/halve beats, press `V` for "reviewed up to here", `U` … `U` around free-tempo stretches (left out of scoring), then Ctrl+S. Marks feed `eval` (beat F-measure, 1/5 and count accuracy) and `tune`. They will also be the training data for fine-tuning. |
 | `label TRACK` | record what you heard: `--one 0:04.3` (where a real 1 is), `--shift 2:13`, `--no-shifts`, `--correct` (the prediction is right), `--bpm 190` (fix tempo octave), `--downbeat-offset 1`. |
 | `features [TRACK]` | recompute the stem features (bass/piano chroma, onsets, loudness) without re-running allin1. `--labelled` does every marked track, and `--stale` does every track with old features. Uses cached stems, or runs Demucs (GPU) and caches them (about 10 MB per track). |
 | `train-phrase` | train the learned 8-count model on your marked tracks and save it to `models/phrase_net.npz`. First it runs leave-one-track-out cross-validation against the cue model on both beat models (`--no-cv` skips it). `--curve` plots held-out accuracy against the number of training tracks. Needs torch: run it in Docker (GPU), or with `uv run --extra nn`. |
@@ -40,22 +40,37 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
 | `scan PATHS` | table over many cached tracks. `--shifts` lists only tracks with shifts or odd bars. |
 | `train PATHS` | learn from existing tags: genre classifier (multi-label, cross-validated by artist) and your BPM convention (your tags are half-time). Uses only already-analysed tracks unless `--analyse` is given. |
 | `tag PATHS` | write BPM (only missing or `bpm-auto` ones unless `--force-bpm`), `--genre` (only empty unless `--force-genre`), `--phrasing` (a `PHRASING` tag). `-n` is a dry run. |
-| `watch` | the service: FLAC -> Opus, analyse, tag BPM, move to the output dir. |
+| `serve` | the web app (Analyse + Mark pages, GPU job queue). `--watch` also runs the watcher; this is the Docker default. `--library DIR` sets the folders it can browse (default `$BEATTAGGER_LIBRARY`). |
+| `watch` | the watcher alone: FLAC -> Opus, analyse, tag BPM, move to the output dir. |
 | `info` | where things live and what's trained. |
 
 TRACK is a file path or part of an analysed file name, e.g. `beattagger listen "linda mujer" -s 1:10`.
 
 ## Running
 
-Analysis needs the GPU image:
+The Docker service is persistent: it runs the web app and the download watcher together.
 
 ```sh
-docker compose build
-docker compose run --rm beattagger beattagger analyze "/music/collections/Salsa - Playlist/01 - Celia Cruz - Quimbara (Remastered 2024).mp3"
+docker compose up -d --build
+```
+
+Then open <http://localhost:8765>:
+
+* **Analyse** (`/`): browse the library (`/music` and the watcher's output), tick tracks or a whole folder and
+  queue them. Each file shows whether it's new, analysed or marked, with a link to mark it. Jobs run one at a
+  time on the GPU, with progress, a log and a cancel button. Download batches from the watcher join the same
+  queue. The Model panel runs `features --labelled`, `train-phrase`, `eval`, and so on.
+* **Mark** (`/mark`): the beat-marking page (see `mark` above).
+
+GUI jobs run the CLI commands listed above, so anything you can queue there also works from a shell:
+
+```sh
+docker compose exec beattagger beattagger analyze "/music/collections/Salsa - Playlist/01 - Celia Cruz - Quimbara (Remastered 2024).mp3"
 ```
 
 `LIBRARY_DIR` (`.env`) is mounted read-only at `/music`. It must be a mount the Docker daemon can see
-(the NFS mount `/mnt/music/...`, not the sshfs one).
+(the NFS mount `/mnt/music/...`, not the sshfs one). The page is published on `127.0.0.1:8765`. Set `BIND`/`PORT`
+in `.env` to change that, for example `BIND=0.0.0.0` to reach it from another machine (it has no login).
 
 Everything else also runs on the host, sharing `BEATTAGGER_HOME`:
 

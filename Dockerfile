@@ -82,4 +82,6 @@ RUN mkdir -p /models /data/beattagger && chown -R appuser:appuser /models /data/
 USER appuser
 WORKDIR /data/beattagger
 
-CMD ["beattagger", "watch"]
+# The web app (Analyse + Mark pages) on port 8765, plus the download watcher. Its GPU jobs run one at a time.
+EXPOSE 8765
+CMD ["beattagger", "serve", "--host", "0.0.0.0", "--port", "8765", "--watch"]

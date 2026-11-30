@@ -886,11 +886,42 @@ def watch(
 def mark(track_ref: Optional[str] = typer.Argument(None, metavar="[TRACK]", help="Track to open first (optional)."),
          port: int = typer.Option(8765, help="Local port (0 = any free port)."),
          browser: bool = typer.Option(True, "--browser/--no-browser", help="Open the page in your browser.")):
-    """Open the beat-marking page: correct beats, pin the 1s, mark what you've reviewed."""
-    from .mark import serve
+    """Open the beat-marking page: correct beats, pin the 1s, mark what you've reviewed.
+
+    The same web app as `serve`. If the Docker service is running you can just open it instead.
+    """
+    from .server import serve as serve_app
     store = Store()
     key = resolve_track(store, track_ref).key if track_ref else None
-    serve(key, port, browser, _phrase_params(store))
+    serve_app(_phrase_params(store), port=port, open_path=("/mark" + (f"?key={key}" if key else "")) if browser else None)
+
+
+@app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", envvar="BEATTAGGER_HOST", help="Address to listen on (0.0.0.0 in Docker)."),
+    port: int = typer.Option(8765, envvar="BEATTAGGER_PORT", help="Port (0 = any free port)."),
+    library: Optional[List[Path]] = typer.Option(
+        None, "--library", "-l", help="Folder the Analyse page may browse (repeatable). Default: $BEATTAGGER_LIBRARY, "
+                                      "else /music, the watcher's output dir and the host side of path_map.json."),
+    watch_dirs: bool = typer.Option(False, "--watch", envvar="SERVE_WATCH",
+                                    help="Also run the download watcher (its batches share the job queue)."),
+    input_dir: Path = typer.Option(Path("/data/download"), envvar="INPUT_DIR"),
+    output_dir: Path = typer.Option(Path("/data/tagged"), envvar="OUTPUT_DIR"),
+    uncompressed_dir: Path = typer.Option(Path("/data/uncompressed"), envvar="UNCOMPRESSED_DIR"),
+    genre: bool = typer.Option(False, "--genre", envvar="TAG_GENRE", help="Watcher: also tag genre."),
+    phrasing: bool = typer.Option(False, "--phrasing", envvar="TAG_PHRASING", help="Watcher: also write PHRASING tags."),
+    browser: bool = typer.Option(False, "--browser/--no-browser", help="Open the page in your browser."),
+):
+    """The web app: Analyse (browse the library, queue analysis and training, follow jobs) and Mark.
+
+    GPU jobs run one at a time. In Docker this is the service's default command, with --watch.
+    """
+    from .server import serve as serve_app
+    store = Store()
+    watch = (dict(input_dir=input_dir, output_dir=output_dir, uncompressed_dir=uncompressed_dir, genre=genre,
+                  phrasing=phrasing) if watch_dirs else None)
+    serve_app(_phrase_params(store), host=host, port=port, roots=[p.resolve() for p in library] if library else None,
+              watch=watch, open_path="/" if browser else None)
 
 
 @app.command()
