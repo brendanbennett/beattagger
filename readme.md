@@ -71,8 +71,8 @@ beattagger listen quimbara -s 2:15 -d 40
 
 * `BEATTAGGER_HOME`: cache/labels/models (default `~/.local/share/beattagger`; `/data/beattagger` in Docker).
   `labels/` holds your annotations, so keep it.
-* `BEATTAGGER_BEAT_MODEL`: `allin1` (default), `beatthis` or `salsa` (Beat This! fine-tuned on your marks by
-  `finetune-beats`): which model's beats, downbeats and activations drive the beat grid, bars, phrasing and the marking page. allin1 still supplies sections and embeddings either
+* `BEATTAGGER_BEAT_MODEL`: `salsa` (default: Beat This! fine-tuned on your marks by `finetune-beats`;
+  tracks without its results fall back to `beatthis`), `beatthis` or `allin1`: which model's beats, downbeats and activations drive the beat grid, bars, phrasing and the marking page. allin1 still supplies sections and embeddings either
   way. Override per command with `beattagger --beat-model beatthis eval`.
 * Phrasing method (`models/phrasing.json`, `"method"`): `auto` (default) uses the learned model when
   `models/phrase_net.npz` exists and the track has new features (`features_version` 2), and the cue model

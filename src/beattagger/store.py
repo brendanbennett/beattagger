@@ -53,15 +53,15 @@ class Track:
         return p is None or f"{p}beats" in self.meta
 
     def _prefix(self) -> str | None:
-        """Stored-result prefix of the selected beat model, or None for allin1."""
+        """Stored-result prefix of the selected beat model, or None for allin1. "salsa" falls back to Beat This!
+        for tracks that don't have its results yet."""
         model = config.BEAT_MODEL
+        while model == "salsa" and not self.has_model(model):
+            model = config.FALLBACK[model]
         p = config.MODEL_PREFIX.get(model)
         if p is None:
             return None
         if f"{p}beats" not in self.meta:
-            if model == "salsa":
-                raise MissingAnalysis(f"{self.name} has no fine-tuned (salsa) beats yet. Run `beattagger "
-                                      "finetune-beats --apply-only` (GPU) to add them to cached tracks.")
             raise MissingAnalysis(f"{self.name} has no Beat This! analysis yet. Run `beattagger analyze` on it "
                                   "(or `beattagger analyze --cached`): only the Beat This! pass runs.")
         return p

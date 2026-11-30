@@ -38,7 +38,7 @@ services:
       - OPUS_BITRATE=192
       - STABLE_SECS=5          # seconds of inactivity before a file is considered fully written
       - BEATTAGGER_BPM_MODE=${BPM_MODE:-auto}   # beat | half | auto (learned by `beattagger train`)
-      - BEATTAGGER_BEAT_MODEL=${BEAT_MODEL:-allin1}   # allin1 | beatthis: which model drives the beat grid
+      - BEATTAGGER_BEAT_MODEL=${BEAT_MODEL:-salsa}   # salsa | beatthis | allin1: which model drives the beat grid
       - TAG_GENRE=${TAG_GENRE:-false}           # tag genre on new downloads (needs `beattagger train`)
       - TAG_PHRASING=${TAG_PHRASING:-false}     # write a PHRASING tag on new downloads
     deploy:

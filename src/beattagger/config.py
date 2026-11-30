@@ -27,7 +27,10 @@ BEAT_MODELS = ("allin1", "beatthis", "salsa")
 # Prefix of each model's stored results: meta "<p>beats"/"<p>downbeats", arrays "<p>beat"/"<p>downbeat"
 # (allin1's are meta "beats"/"downbeats" and arrays "act_beat"/"act_downbeat").
 MODEL_PREFIX = {"beatthis": "bt_", "salsa": "bs_"}
-BEAT_MODEL = os.environ.get("BEATTAGGER_BEAT_MODEL", "allin1")
+# Default: the fine-tuned model. A track without its results (not analysed since it was trained) falls back to
+# Beat This!, then allin1.
+BEAT_MODEL = os.environ.get("BEATTAGGER_BEAT_MODEL", "salsa")
+FALLBACK = {"salsa": "beatthis", "beatthis": None}
 
 
 def home() -> Path:
