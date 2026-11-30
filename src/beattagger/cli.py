@@ -542,7 +542,7 @@ def train_phrase(cv: bool = typer.Option(True, help="Leave-one-track-out cross-v
         raise typer.Exit(1)
     n_lab = sum(int((e.y >= 0).sum()) for k in keys for e in ex[k] if e.grid == "marked")
     console.print(f"{len(keys)} tracks, {n_lab} labelled beats")
-    models = list(config.BEAT_MODELS)
+    models = [m for m in config.BEAT_MODELS if all(by_key[k][0].has_model(m) for k in keys)]
     p_net, p_cue = _phrase_params(store), _phrase_params(store)
     p_net.method, p_cue.method = "net", "cues"
 
@@ -905,6 +905,9 @@ def info():
     for name in ("genre.joblib", "tempo.json", "phrasing.json"):
         f = store.models_dir / name
         console.print(f"  {name:<14} {'[green]trained[/]' if f.exists() else '[dim]default / not trained[/]'}")
+
+
+from . import cli_finetune  # noqa: E402,F401  (registers `finetune-beats`)
 
 
 def main():

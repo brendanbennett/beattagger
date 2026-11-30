@@ -48,25 +48,37 @@ class Track:
         return np.asarray(self.meta["downbeats"], dtype=float)
 
     # ---- the selected beat model (config.BEAT_MODEL) ----------------------------------------------
-    def _need_beat_this(self) -> bool:
-        if config.BEAT_MODEL != "beatthis":
-            return False
-        if "bt_beats" not in self.meta:
+    def has_model(self, model: str) -> bool:
+        p = config.MODEL_PREFIX.get(model)
+        return p is None or f"{p}beats" in self.meta
+
+    def _prefix(self) -> str | None:
+        """Stored-result prefix of the selected beat model, or None for allin1."""
+        model = config.BEAT_MODEL
+        p = config.MODEL_PREFIX.get(model)
+        if p is None:
+            return None
+        if f"{p}beats" not in self.meta:
+            if model == "salsa":
+                raise MissingAnalysis(f"{self.name} has no fine-tuned (salsa) beats yet. Run `beattagger "
+                                      "finetune-beats --apply-only` (GPU) to add them to cached tracks.")
             raise MissingAnalysis(f"{self.name} has no Beat This! analysis yet. Run `beattagger analyze` on it "
                                   "(or `beattagger analyze --cached`): only the Beat This! pass runs.")
-        return True
+        return p
 
     @property
     def model_beats(self) -> np.ndarray:
-        return np.asarray(self.meta["bt_beats"], dtype=float) if self._need_beat_this() else self.beats
+        p = self._prefix()
+        return np.asarray(self.meta[f"{p}beats"], dtype=float) if p else self.beats
 
     @property
     def model_downbeats(self) -> np.ndarray:
-        return np.asarray(self.meta["bt_downbeats"], dtype=float) if self._need_beat_this() else self.downbeats
+        p = self._prefix()
+        return np.asarray(self.meta[f"{p}downbeats"], dtype=float) if p else self.downbeats
 
     def act(self, kind: str) -> np.ndarray | None:
         """Frame-level (100 fps) "beat" or "downbeat" activation of the selected beat model."""
-        return self.arrays.get(("bt_" if self._need_beat_this() else "act_") + kind)
+        return self.arrays.get((self._prefix() or "act_") + kind)
 
     @property
     def segments(self) -> list[dict]:

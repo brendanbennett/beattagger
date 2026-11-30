@@ -34,6 +34,7 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
 | `label TRACK` | record what you heard: `--one 0:04.3` (where a real 1 is), `--shift 2:13`, `--no-shifts`, `--correct` (the prediction is right), `--bpm 190` (fix tempo octave), `--downbeat-offset 1`. |
 | `features [TRACK]` | recompute the stem features (bass/piano chroma, onsets, loudness) without re-running allin1. `--labelled` does every marked track, and `--stale` does every track with old features. Uses cached stems, or runs Demucs (GPU) and caches them (about 10 MB per track). |
 | `train-phrase` | train the learned 8-count model on your marked tracks and save it to `models/phrase_net.npz`. First it runs leave-one-track-out cross-validation against the cue model on both beat models (`--no-cv` skips it). `--curve` plots held-out accuracy against the number of training tracks. Needs torch: run it in Docker (GPU), or with `uv run --extra nn`. |
+| `finetune-beats` | fine-tune Beat This! on your marked beats, with your 1s and 5s as its downbeats, giving the beat model `salsa`. Cross-validation holds out whole artists and compares raw beats, 1/5 downbeats, the re-tracked grid and 8-counts with allin1 and stock Beat This!, scoring counts with a phrase model that hasn't seen the held-out tracks either. Then it trains on everything, saves `models/beat_this_salsa.ckpt` and adds the model's beats to every cached track (`--no-apply` skips that; `--apply-only` just applies). New analyses run it automatically. GPU image only (about 12 min per 2000-step model on an RTX 2070). |
 | `eval` | score the phrasing model against your labels (the learned one when it's trained). |
 | `tune` | random-search the hand-tuned cue model's weights/penalties on your labels, saved to `models/phrasing.json`. |
 | `scan PATHS` | table over many cached tracks. `--shifts` lists only tracks with shifts or odd bars. |
@@ -70,8 +71,8 @@ beattagger listen quimbara -s 2:15 -d 40
 
 * `BEATTAGGER_HOME`: cache/labels/models (default `~/.local/share/beattagger`; `/data/beattagger` in Docker).
   `labels/` holds your annotations, so keep it.
-* `BEATTAGGER_BEAT_MODEL`: `allin1` (default) or `beatthis`: which model's beats, downbeats and activations
-  drive the beat grid, bars, phrasing and the marking page. allin1 still supplies sections and embeddings either
+* `BEATTAGGER_BEAT_MODEL`: `allin1` (default), `beatthis` or `salsa` (Beat This! fine-tuned on your marks by
+  `finetune-beats`): which model's beats, downbeats and activations drive the beat grid, bars, phrasing and the marking page. allin1 still supplies sections and embeddings either
   way. Override per command with `beattagger --beat-model beatthis eval`.
 * Phrasing method (`models/phrasing.json`, `"method"`): `auto` (default) uses the learned model when
   `models/phrase_net.npz` exists and the track has new features (`features_version` 2), and the cue model

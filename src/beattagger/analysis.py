@@ -73,6 +73,7 @@ def analyse(paths: list[Path], store: Store, *, device: str | None = None, batch
     with _quiet(not verbose):
         model = load_pretrained_model(model_name="harmonix-all", device=device)
     bt_model = load_beat_this(device)
+    salsa_model = load_salsa(store, device)
 
     tmp_root = store.home / "tmp"
     tmp_root.mkdir(exist_ok=True)
@@ -110,6 +111,11 @@ def analyse(paths: list[Path], store: Store, *, device: str | None = None, batch
                     bt_meta, bt_arrays = beat_this(p, bt_model, arrays["act_beat"].shape[-1])
                     meta.update(bt_meta)
                     arrays.update(bt_arrays)
+                    if salsa_model is not None:
+                        s_meta, s_arrays = beat_this(p, salsa_model, arrays["act_beat"].shape[-1], prefix="bs_",
+                                                     name=SALSA_NAME)
+                        meta.update(s_meta)
+                        arrays.update(s_arrays)
                     meta["feature_seconds"] = round(time.time() - t0, 1)
                     track = store.save(p, meta, arrays)
                     if keep_stems:
@@ -127,41 +133,58 @@ BEAT_THIS_CHECKPOINT = "final0"  # trained on all of Beat This!'s data except GT
 BEAT_THIS_FPS = 50
 
 
-def load_beat_this(device: str):
+SALSA_CHECKPOINT = "beat_this_salsa.ckpt"  # in models/, written by `beattagger finetune-beats`
+SALSA_NAME = "beat_this/salsa-finetune"
+
+
+def load_beat_this(device: str, checkpoint: str = BEAT_THIS_CHECKPOINT):
     from beat_this.inference import Audio2Frames
-    return Audio2Frames(BEAT_THIS_CHECKPOINT, device=device)
+    return Audio2Frames(checkpoint, device=device)
 
 
-def beat_this(path: Path, model, T: int) -> tuple[dict, dict]:
-    """Beat This! beats/downbeats (minimal peak-picking, no DBN) and its activations resampled to FPS, T frames."""
+def load_salsa(store: Store, device: str):
+    """The fine-tuned Beat This! (beat model "salsa"), or None if it hasn't been trained."""
+    f = store.models_dir / SALSA_CHECKPOINT
+    return load_beat_this(device, str(f)) if f.exists() else None
+
+
+def beat_this(path: Path, model, T: int, prefix: str = "bt_", name: str = f"beat_this/{BEAT_THIS_CHECKPOINT}",
+              signal: np.ndarray | None = None) -> tuple[dict, dict]:
+    """Beat This! beats/downbeats (minimal peak-picking, no DBN) and its activations resampled to FPS, T frames.
+    `model` is an Audio2Frames; `signal` (mono, 22050 Hz) saves decoding the file again."""
     import torch
     from beat_this.model.postprocessor import Postprocessor
 
     sr = 22050
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(sr),
-                          "-f", "f32le", "-"], capture_output=True, check=True).stdout
-    beat_logits, db_logits = model(np.frombuffer(raw, np.float32), sr)
+    if signal is None:
+        signal = _load_mono(path, sr)
+    beat_logits, db_logits = model(signal, sr)
     beats, downbeats = Postprocessor(type="minimal", fps=BEAT_THIS_FPS)(beat_logits, db_logits)
     act = lambda x: _to_fps(torch.sigmoid(x).cpu().numpy(), BEAT_THIS_FPS, T).astype(np.float16)  # noqa: E731
-    meta = {"bt_beats": [round(float(b), 4) for b in beats],
-            "bt_downbeats": [round(float(b), 4) for b in downbeats],
-            "bt_model": f"beat_this/{BEAT_THIS_CHECKPOINT}"}
-    return meta, {"bt_beat": act(beat_logits), "bt_downbeat": act(db_logits)}
+    meta = {f"{prefix}beats": [round(float(b), 4) for b in beats],
+            f"{prefix}downbeats": [round(float(b), 4) for b in downbeats],
+            f"{prefix}model": name}
+    return meta, {f"{prefix}beat": act(beat_logits), f"{prefix}downbeat": act(db_logits)}
 
 
 def add_beat_this(tracks: list[Track], store: Store, *, device: str | None = None,
-                  on_done: Callable[[Path, Track | None, Exception | None], None] | None = None) -> None:
-    """Add Beat This! results to already-analysed tracks (no Demucs / allin1 re-run)."""
+                  on_done: Callable[[Path, Track | None, Exception | None], None] | None = None,
+                  salsa: bool = False) -> None:
+    """Add Beat This! results to already-analysed tracks (no Demucs / allin1 re-run). With `salsa`, the
+    fine-tuned model's results instead (beat model "salsa")."""
     os.environ.setdefault("TQDM_DISABLE", "1")
     import torch
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    model = load_beat_this(device)
+    model = load_salsa(store, device) if salsa else load_beat_this(device)
+    if model is None:
+        raise FileNotFoundError(f"no fine-tuned model: {store.models_dir / SALSA_CHECKPOINT}")
+    kw = {"prefix": "bs_", "name": SALSA_NAME} if salsa else {}
     for t in tracks:
         path = t.path if t.path is not None and t.path.exists() else t.local_path()
         try:
             if path is None:
                 raise FileNotFoundError(f"audio not found here: {t.meta.get('paths')}")
-            meta, arrays = beat_this(path, model, t.arrays["act_beat"].shape[-1])
+            meta, arrays = beat_this(path, model, t.arrays["act_beat"].shape[-1], **kw)
             new = store.update(t, meta, arrays)
             if on_done:
                 on_done(path, new, None)

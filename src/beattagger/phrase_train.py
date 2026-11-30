@@ -57,7 +57,7 @@ def build_examples(items, params: PhraseParams | None = None) -> dict[str, list[
             exs.append(Example(t.key, "marked", phrase_net.beat_inputs(t, mb), _labels_for(ann, mb)))
             for m in config.BEAT_MODELS:
                 config.BEAT_MODEL = m
-                if m == "beatthis" and "bt_beats" not in t.meta:
+                if not t.has_model(m):
                     continue
                 beats = beat_grid(t, p).beats
                 exs.append(Example(t.key, m, phrase_net.beat_inputs(t, beats), _labels_for(ann, beats)))
