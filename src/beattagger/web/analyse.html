@@ -46,6 +46,7 @@
   .row .sub { color: var(--dim); font-size: 11px; display: block; overflow: hidden; text-overflow: ellipsis; }
   .row.dir .name { cursor: pointer; }
   .row.dir .name::before { content: "📁 "; }
+  .row.dir.up .name::before { content: "↰ "; }
   .pill { font-size: 11px; padding: 0 7px; border-radius: 9px; white-space: nowrap; border: 1px solid var(--line);
           color: var(--dim); }
   .pill.analysed { color: var(--info); border-color: #24506a; }
@@ -68,7 +69,10 @@
   td, th { padding: 3px 4px; border-bottom: 1px solid #22262d; text-align: left; }
   th { color: var(--dim); font-weight: 500; font-size: 12px; }
   td.n { text-align: right; font-variant-numeric: tabular-nums; }
-  #tracks-list { max-height: 340px; overflow: auto; }
+  #tracks-list { max-height: 60vh; overflow: auto; }
+  .cert { font-variant-numeric: tabular-nums; }
+  .cert.lo { color: var(--bad); } .cert.mid { color: var(--warn); } .cert.hi { color: var(--ok); }
+  tr.done { opacity: .5; }
   .hint { color: var(--dim); font-size: 12px; }
   .err { color: var(--bad); }
 </style>
@@ -87,12 +91,10 @@
       <h2>Library</h2>
       <div class="bar">
         <input id="search" type="text" placeholder="Filter this folder, or Enter to search the whole library…">
-        <button id="up" class="small" title="Parent folder">↑ Up</button>
       </div>
       <div class="crumbs" id="crumbs"></div>
       <div class="bar">
         <button id="analyse-sel" class="primary" disabled>Analyse selected</button>
-        <button id="analyse-dir" disabled title="Every audio file in this folder and its subfolders">Analyse this folder</button>
         <label title="Run again even if already analysed"><input type="checkbox" id="force"> re-analyse</label>
         <label title="Keep the Demucs stems (~10 MB per track) so features can be recomputed without the GPU">
           <input type="checkbox" id="keep-stems" checked> keep stems</label>
@@ -124,7 +126,13 @@
     </div>
     <div class="card">
       <div class="bar" style="margin-bottom:4px"><h2 style="margin:0;flex:1">Analysed tracks</h2>
+        <select id="tsort" title="Least certain first: the tracks most likely to need correcting by hand">
+          <option value="certain">least certain</option><option value="count">least certain 8-count</option>
+          <option value="beat">least certain beats</option><option value="new">newest</option><option value="name">name</option>
+        </select>
+        <label title="Show tracks whose marks cover the whole track"><input type="checkbox" id="tshow-marked"> show marked</label>
         <input id="tfilter" type="text" placeholder="filter…" style="width:150px"></div>
+      <div class="hint" id="tracks-hint"></div>
       <div id="tracks-list"></div>
     </div>
   </section>
@@ -158,7 +166,7 @@ async function loadStatus() {
   if (!s.roots.length) {
     $("list").innerHTML = `<div class="empty">No library folders. Set BEATTAGGER_LIBRARY or pass --library.</div>`;
   }
-  $("model-hint").textContent = s.phrase_net ? "A trained 8-count model is in use." : "No trained 8-count model yet: the cue model is in use.";
+  $("model-hint").textContent = s.phrase_net ? "" : "No trained 8-count model yet: the cue model is in use.";
   document.querySelectorAll("[data-job]").forEach(b => b.disabled = !s.can_analyse);
 }
 
@@ -215,15 +223,23 @@ function render() {
   } else {
     $("crumbs").textContent = "Library";
   }
-  $("up").disabled = !!H || !L || !L.path;
   const dirs = H ? [] : (L ? L.dirs : []).filter(d => !filt || d.name.toLowerCase().includes(filt));
   let files = H ? H.files : (L ? L.files : []);
   files = files.filter(f => (!filt || f.name.toLowerCase().includes(filt)) && (!onlyNew || !f.key));
+  // folders can only be selected inside a real folder (the library's top level lists roots)
+  const selDirs = L && L.path ? dirs : [];
+  const items = [...selDirs.map(d => d.path), ...files.map(f => f.path)];
   const rows = [];
-  for (const d of dirs) rows.push(`<div class="row dir" data-dir="${esc(d.path)}"><span class="name">${esc(d.name)}</span></div>`);
-  if (files.length) {
-    const allSel = files.every(f => S.sel.has(f.path));
-    rows.push(`<div class="row"><input type="checkbox" id="selall" ${allSel ? "checked" : ""}><span class="name hint">${files.length} audio file(s)</span></div>`);
+  if (!H && L && L.path && (L.parent != null || (S.status?.roots?.length ?? 0) > 1))
+    rows.push(`<div class="row dir up" data-dir="${esc(L.parent ?? "")}" title="Parent folder"><span class="name">..</span></div>`);
+  if (items.length) {
+    const allSel = items.every(p => S.sel.has(p));
+    const what = [selDirs.length && `${selDirs.length} folder(s)`, files.length && `${files.length} audio file(s)`].filter(Boolean).join(", ");
+    rows.push(`<div class="row"><input type="checkbox" id="selall" ${allSel ? "checked" : ""}><span class="name hint">${what}</span></div>`);
+  }
+  for (const d of dirs) {
+    const box = L && L.path ? `<input type="checkbox" data-sel="${esc(d.path)}" ${S.sel.has(d.path) ? "checked" : ""}>` : "";
+    rows.push(`<div class="row dir" data-dir="${esc(d.path)}">${box}<span class="name">${esc(d.name)}</span></div>`);
   }
   for (const f of files) {
     const sub = H ? `<span class="sub">${esc(f.dir)}</span>` : "";
@@ -233,10 +249,10 @@ function render() {
               `<span class="name" title="${esc(f.path)}">${esc(f.name)}${sub}</span>${statusPill(f)} ${act}</div>`);
   }
   $("list").innerHTML = rows.join("") || `<div class="empty">${L && !L.path ? "No library folders." : "Nothing here."}</div>`;
-  $("list").querySelectorAll(".row.dir").forEach(r => r.onclick = () => browse(r.dataset.dir));
+  $("list").querySelectorAll(".row.dir").forEach(r => r.onclick = ev => { if (ev.target.tagName !== "INPUT") browse(r.dataset.dir || null); });
   $("list").querySelectorAll("[data-sel]").forEach(c => c.onchange = () => { c.checked ? S.sel.add(c.dataset.sel) : S.sel.delete(c.dataset.sel); updateButtons(); });
   $("list").querySelectorAll("[data-one]").forEach(b => b.onclick = () => submitAnalyse([b.dataset.one]));
-  if ($("selall")) $("selall").onchange = ev => { for (const f of files) ev.target.checked ? S.sel.add(f.path) : S.sel.delete(f.path); render(); };
+  if ($("selall")) $("selall").onchange = ev => { for (const p of items) ev.target.checked ? S.sel.add(p) : S.sel.delete(p); render(); };
   updateButtons();
 }
 
@@ -244,7 +260,6 @@ function updateButtons() {
   const can = !!S.status?.can_analyse;
   $("analyse-sel").disabled = !can || !S.sel.size;
   $("analyse-sel").textContent = S.sel.size ? `Analyse selected (${S.sel.size})` : "Analyse selected";
-  $("analyse-dir").disabled = !can || !!S.searchHits || !S.listing?.path;
 }
 
 async function submitAnalyse(paths) {
@@ -255,12 +270,6 @@ async function submitAnalyse(paths) {
 }
 
 $("analyse-sel").onclick = () => submitAnalyse([...S.sel]);
-$("analyse-dir").onclick = () => {
-  if (!S.listing?.path) return;
-  if (confirm(`Analyse every audio file under\n${S.listing.path}?\n(already analysed ones are skipped${$("force").checked ? " — no, re-analyse is on!" : ""})`))
-    submitAnalyse([S.listing.path]);
-};
-$("up").onclick = () => S.listing && browse(S.listing.parent);
 $("only-new").onchange = render;
 let searchTimer;
 $("search").oninput = () => { if (S.searchHits) { S.searchHits = null; } clearTimeout(searchTimer); searchTimer = setTimeout(render, 120); };
@@ -324,23 +333,61 @@ document.querySelectorAll("[data-job]").forEach(b => b.onclick = async () => {
 });
 
 // ------------------------------------------------------------------------------------------- analysed tracks
+let tracksTimer;
 async function loadTracks() {
-  try { S.tracks = await api("/tracks"); } catch (e) { S.tracks = []; }
+  clearTimeout(tracksTimer);
+  try { S.tracks = await api("/tracks?certainty=1"); } catch (e) { S.tracks = []; }
   renderTracks();
+  // certainty is computed in the background (~0.4 s a track): poll until it's all there
+  if (S.tracks.some(t => t.certainty_pending)) tracksTimer = setTimeout(loadTracks, 3000);
 }
+// Fraction of the track each model is sure about. Red/amber thresholds come from the hand-marked tracks:
+// the ones with real 8-count errors scored below 0.9.
+const CERT_LEVELS = { beat: [0.95, 0.99], count: [0.9, 0.97] };
+function certCell(t, k) {
+  if (t.certainty_pending) return `<td class="n hint">…</td>`;
+  if (t.certainty_error) return `<td class="n hint" title="${esc(t.certainty_error)}">err</td>`;
+  const v = t[k];
+  if (v == null) return `<td class="n hint" title="${k === "count" ? "no trained 8-count model, or old features" : ""}">–</td>`;
+  const [lo, mid] = CERT_LEVELS[k];
+  return `<td class="n cert ${v < lo ? "lo" : v < mid ? "mid" : "hi"}">${Math.floor(v * 100)}%</td>`;
+}
+// Overall: the weaker of the two, each relative to its own "fine" threshold. Tracks still being scored go last.
+function certKey(t, k) {
+  if (t.certainty_pending || t.certainty_error) return 2;
+  if (k === "beat") return t.beat ?? 1;
+  if (k === "count") return t.count ?? 1;
+  return Math.min(t.beat == null ? 1 : t.beat / CERT_LEVELS.beat[1], t.count == null ? 1 : t.count / CERT_LEVELS.count[1]);
+}
+const fullyMarked = t => t.marked && t.reviewed >= 0.99;
 function renderTracks() {
-  const f = $("tfilter").value.trim().toLowerCase();
-  const list = S.tracks.filter(t => !f || t.name.toLowerCase().includes(f))
-    .sort((a, b) => (b.analysed_at || "").localeCompare(a.analysed_at || ""));
-  if (!list.length) { $("tracks-list").innerHTML = `<div class="empty">${S.tracks.length ? "No match." : "Nothing analysed yet."}</div>`; return; }
-  $("tracks-list").innerHTML = `<table><tr><th>track</th><th>bpm</th><th>marks</th><th></th></tr>` + list.map(t => {
+  const f = $("tfilter").value.trim().toLowerCase(), by = $("tsort").value;
+  const cmp = {
+    new: (a, b) => (b.analysed_at || "").localeCompare(a.analysed_at || ""),
+    name: (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+  }[by] || ((a, b) => certKey(a, by) - certKey(b, by) || a.name.localeCompare(b.name));
+  const showMarked = $("tshow-marked").checked;
+  const list = S.tracks.filter(t => (showMarked || !fullyMarked(t)) && (!f || t.name.toLowerCase().includes(f))).sort(cmp);
+  const pending = S.tracks.filter(t => t.certainty_pending).length;
+  $("tracks-hint").textContent = pending ? `Scoring certainty: ${pending} of ${S.tracks.length} to go…` : "";
+  if (!list.length) { $("tracks-list").innerHTML = `<div class="empty">${!S.tracks.length ? "Nothing analysed yet." :
+    f ? "No match." : "All analysed tracks are marked."}</div>`; return; }
+  $("tracks-list").innerHTML = `<table><tr><th>track</th><th>bpm</th>` +
+    `<th title="Share of beats the beat model is sure of">beats</th>` +
+    `<th title="Share of the track where the 1-vs-5 choice is clear">8-count</th><th>marks</th><th></th></tr>` + list.map(t => {
     const flags = [!t.has_audio && "no audio here", !t.features_ok && "old features", !t.beatthis && "no Beat This!"].filter(Boolean).join(", ");
-    return `<tr><td title="${esc(t.name)}${flags ? " — " + esc(flags) : ""}">${esc(t.name.length > 52 ? t.name.slice(0, 50) + "…" : t.name)}` +
-      `${flags ? ` <span class="hint">⚠</span>` : ""}</td><td class="n">${t.bpm}</td>` +
-      `<td class="n">${t.marked ? Math.round(t.reviewed * 100) + "%" : "–"}</td><td><a href="/mark?key=${t.key}">Mark →</a></td></tr>`;
+    const at = t.weak_at != null ? `&t=${t.weak_at}` : "";
+    return `<tr${fullyMarked(t) ? ` class="done"` : ""}><td title="${esc(t.name)}${flags ? " — " + esc(flags) : ""}">${esc(t.name.length > 52 ? t.name.slice(0, 50) + "…" : t.name)}` +
+      `${flags ? ` <span class="hint">⚠</span>` : ""}</td><td class="n">${t.bpm}</td>${certCell(t, "beat")}${certCell(t, "count")}` +
+      `<td class="n">${t.marked ? Math.round(t.reviewed * 100) + "%" : "–"}</td>` +
+      `<td><a href="/mark?key=${t.key}${at}" title="${at ? "Opens at the least certain spot" : ""}">Mark →</a></td></tr>`;
   }).join("") + `</table>`;
 }
+$("tsort").onchange = () => { try { localStorage.setItem("bt.tsort", $("tsort").value); } catch (e) {} renderTracks(); };
+try { const v = localStorage.getItem("bt.tsort"); if (v) $("tsort").value = v; } catch (e) {}
 $("tfilter").oninput = renderTracks;
+$("tshow-marked").onchange = () => { try { localStorage.setItem("bt.tshowMarked", $("tshow-marked").checked ? "1" : ""); } catch (e) {} renderTracks(); };
+try { $("tshow-marked").checked = localStorage.getItem("bt.tshowMarked") === "1"; } catch (e) {}
 
 (async () => {
   await loadStatus();

@@ -729,9 +729,12 @@ window.S = S; window.now = now;  // handy from the browser console
 
 (async () => {
   await loadTracks();
-  const key = new URLSearchParams(location.search).get("key");
-  if (key) loadTrack(key);
-  else setStatus("pick a track above");
+  const qs = new URLSearchParams(location.search), key = qs.get("key"), t = parseFloat(qs.get("t"));
+  if (key) {
+    await loadTrack(key);
+    // ?t=: open at this time (the Analyse page links to the least certain spot)
+    if (isFinite(t) && S.key === key) { S.view.start = Math.max(0, t - S.view.span / 2); seek(t); invalidate(); }
+  }
 })();
 </script>
 </body>

@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from . import AUDIO_EXTS, annotation, config
+from . import AUDIO_EXTS, annotation, certainty, config
 from .jobs import Job, JobQueue
 from .store import Store, path_map
 
@@ -68,13 +68,19 @@ def _track_data(store: Store, key: str, params) -> dict:
     }
 
 
-def _track_list(store: Store) -> list[dict]:
+def _track_list(store: Store, cache: certainty.Cache | None = None) -> list[dict]:
+    """`cache`: a certainty.Cache, to add each track's beat / 8-count certainty (None while computing)."""
     from .analysis import FEATURES_VERSION
     out = []
     for t in store.all_tracks():
         ann = store.get_labels(t.key).get("annotation") or {}
         until = float(ann.get("reviewed_until") or 0)
-        out.append({"key": t.key, "name": t.name, "reviewed": round(min(1.0, until / max(t.duration, 1)), 2),
+        extra = {}
+        if cache is not None:
+            c = cache.get(store, t.key)
+            extra = ({"certainty_pending": True} if c is None else
+                     {k: c.get(k) for k in ("beat", "count", "weak_at")} | ({"certainty_error": c["error"]} if "error" in c else {}))
+        out.append({**extra, "key": t.key, "name": t.name, "reviewed": round(min(1.0, until / max(t.duration, 1)), 2),
                     "marked": bool(ann), "analysed_at": t.meta.get("analysed_at"),
                     "bpm": round(t.bpm, 1), "has_audio": t.local_path() is not None,
                     "beatthis": "bt_beats" in t.meta,
@@ -254,6 +260,7 @@ class App:
         self.lib = Library(roots, home)
         self.watching = watching
         self.can_analyse = analysis_available()
+        self.certainty = certainty.Cache(home, params)
 
 
 def make_handler(app: App):
@@ -293,7 +300,7 @@ def make_handler(app: App):
                 elif u.path == "/mark":
                     self._page("mark.html")
                 elif u.path == "/tracks":
-                    self._json(_track_list(store))
+                    self._json(_track_list(store, app.certainty if "certainty" in q else None))
                 elif u.path == "/data":
                     self._json(_track_data(store, q["key"], app.params))
                 elif u.path == "/audio":
