@@ -855,8 +855,9 @@ def tag_files(store: Store, files: list[Path], *, bpm=True, force_bpm=False, gen
         if phrasing:
             from . import certainty
             ph = analyse_phrasing(t, params)
-            if ph.summary() != ti.phrasing:
-                changes["phrasing"] = ph.summary()
+            summary = ph.summary(t.labels)  # hand marks overrule the model
+            if summary != ti.phrasing:
+                changes["phrasing"] = summary
             kw = certainty.keywords(certainty.compute(t, params))
             if kw != ti.keywords:
                 changes["keywords"] = kw

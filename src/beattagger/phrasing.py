@@ -113,11 +113,31 @@ class Phrasing:
         """Times of every count "1"."""
         return self.bars.beat_times[self.counts == 1]
 
-    def summary(self) -> str:
-        """Compact text for the PHRASING tag."""
-        if not self.shifts:
+    def summary(self, labels: dict | None = None) -> str:
+        """Compact text for the PHRASING tag. With the track's `labels`, hand marks overrule the model."""
+        shifts = self.shifts if labels is None else marked_shifts(self, labels)
+        if not shifts:
             return "steady"
-        return "shifts: " + ", ".join(f"{fmt_time(s.time)} ({s.kind})" for s in self.shifts)
+        return "shifts: " + ", ".join(f"{fmt_time(s.time)} ({s.kind})" for s in shifts)
+
+
+def marked_shifts(ph: Phrasing, labels: dict) -> list[Shift]:
+    """The track's shifts with hand marks (Mark page) overruling the model: the marked shifts up to where the marks
+    are reviewed, then the model's after that (none if the marks are reviewed to the end). Shifts out of free-tempo
+    stretches marked unmetered don't count, as in eval."""
+    from .annotation import compute_counts, in_regions, regions_of, shift_mask
+    ann = labels.get("annotation") or {}
+    if not ann.get("beats"):
+        return ph.shifts
+    beats = np.array([b[0] for b in ann["beats"]], dtype=float)
+    counts = compute_counts([int(b[1]) for b in ann["beats"]])
+    until = float(ann.get("reviewed_until") or 0)
+    regions = regions_of(ann)
+    hit = shift_mask(beats, counts, regions) & (beats <= until + 1e-6) & ~in_regions(beats, regions)
+    marked = [Shift(bar=-1, time=float(beats[i]), expected=int(counts[i - 1] % 8 + 1), actual=int(counts[i]),
+                    strength=float("inf")) for i in np.flatnonzero(hit) if i > 0]
+    full = until >= beats[-1] - 1
+    return marked + ([] if full else [s for s in ph.shifts if s.time > until])
 
 
 def fmt_time(t: float) -> str:

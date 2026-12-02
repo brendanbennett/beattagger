@@ -39,7 +39,7 @@ import numpy as np
 from . import config
 from .beats import typical_ibi
 
-VERSION = 7
+VERSION = 8
 BEAT_ACT = 0.5
 WINDOW = 32
 MARGIN = 4.0
@@ -74,19 +74,13 @@ def _tempo_kw(cert: dict) -> list[str]:
 
 
 def apply_marks(out: dict, labels: dict) -> dict:
-    """Let hand marks (Mark page) overrule the model where they cover it: a marked shift means the track shifts;
-    marks reviewed to the end decide the shifts outright, and make the track `checked` (the comment keywords then
-    say sure), with the tempo change measured on the marked beats."""
+    """Marks reviewed to the end (Mark page) make the track `checked`: the comment keywords then say sure, and the
+    tempo change is measured on the marked beats. (The shift count already follows the marks: marked_shifts.)"""
     ann = labels.get("annotation") or {}
     if not ann.get("beats"):
         return out
     beats = np.array([b[0] for b in ann["beats"]], dtype=float)
-    full = len(beats) > 0 and float(ann.get("reviewed_until") or 0) >= beats[-1] - 1
-    if labels.get("shifts"):
-        out["shifts"] = len(labels["shifts"]) if full else max(len(labels["shifts"]), out.get("shifts") or 0)
-    elif full:
-        out["shifts"] = 0
-    if full:
+    if len(beats) and float(ann.get("reviewed_until") or 0) >= beats[-1] - 1:
         out["checked"] = True
         out |= tempo_change(beats)
     return out
@@ -120,11 +114,11 @@ def tempo_change(beats: np.ndarray) -> dict:
 def compute(track, params) -> dict:
     from . import phrase_net
     from .meter import beat_downbeat_prob
-    from .phrasing import analyse_phrasing
+    from .phrasing import analyse_phrasing, marked_shifts
 
     ph = analyse_phrasing(track, params)
     beats = ph.bars.beat_times
-    out: dict = {"beat": None, "count": None, "weak_at": None, "beat_weak_at": None, "shifts": len(ph.shifts),
+    out: dict = {"beat": None, "count": None, "weak_at": None, "beat_weak_at": None, "shifts": len(marked_shifts(ph, track.labels)),
                  "grid_bpm": round(float(ph.grid.bpm), 2) if ph.grid and np.isfinite(ph.grid.bpm) else None}
     if len(beats) < 8:
         return out
