@@ -12,7 +12,8 @@ Two scores, each "the fraction of the track the model is sure about" (0..1):
 `weak_at` is the time of the least certain spot, for jumping straight to it on the Mark page.
 
 It also keeps what the Tag page needs without re-running the phrasing: `shifts` (how many 8-count resets) and
-`grid_bpm` (the tempo of the beat grid).
+`grid_bpm` (the tempo of the beat grid). Hand marks overrule the model's shifts (apply_marks); a track marked to the
+end is `checked`, and its comment keywords say sure whatever the model scores were.
 
 The same cache also carries measures of the track itself (not of the models), shown as extra columns:
 
@@ -38,7 +39,7 @@ import numpy as np
 from . import config
 from .beats import typical_ibi
 
-VERSION = 6
+VERSION = 7
 BEAT_ACT = 0.5
 WINDOW = 32
 MARGIN = 4.0
@@ -57,12 +58,37 @@ def keywords(cert: dict) -> list[str]:
     """Comment keywords for smart playlists, from compute()'s result. A score that couldn't be computed gets no
     keyword."""
     out = [] if cert.get("shifts") is None else ["phr-steady" if not cert["shifts"] else "phr-shifts"]
+    if cert.get("checked"):  # every beat and count checked by hand on the Mark page
+        return out + ["cnt-sure", "beat-sure"] + _tempo_kw(cert)
     if cert.get("count") is not None:
         out.append("cnt-sure" if cert["count"] >= COUNT_SURE else "cnt-unsure")
     if cert.get("beat") is not None:
         out.append("beat-sure" if cert["beat"] >= BEAT_SURE else "beat-unsure")
-    if cert.get("tempo_change") is not None:
-        out.append("tempo-change" if abs(cert["tempo_change"]) >= TEMPO_CHANGE else "tempo-steady")
+    return out + _tempo_kw(cert)
+
+
+def _tempo_kw(cert: dict) -> list[str]:
+    if cert.get("tempo_change") is None:
+        return []
+    return ["tempo-change" if abs(cert["tempo_change"]) >= TEMPO_CHANGE else "tempo-steady"]
+
+
+def apply_marks(out: dict, labels: dict) -> dict:
+    """Let hand marks (Mark page) overrule the model where they cover it: a marked shift means the track shifts;
+    marks reviewed to the end decide the shifts outright, and make the track `checked` (the comment keywords then
+    say sure), with the tempo change measured on the marked beats."""
+    ann = labels.get("annotation") or {}
+    if not ann.get("beats"):
+        return out
+    beats = np.array([b[0] for b in ann["beats"]], dtype=float)
+    full = len(beats) > 0 and float(ann.get("reviewed_until") or 0) >= beats[-1] - 1
+    if labels.get("shifts"):
+        out["shifts"] = len(labels["shifts"]) if full else max(len(labels["shifts"]), out.get("shifts") or 0)
+    elif full:
+        out["shifts"] = 0
+    if full:
+        out["checked"] = True
+        out |= tempo_change(beats)
     return out
 
 
@@ -128,7 +154,7 @@ def compute(track, params) -> dict:
         out["weak_at"] = round(float(beats[int(np.argmin(local))]), 2)
     if out["beat_weak_at"] is not None and (out["count"] is None or out["beat"] < out["count"]):
         out["weak_at"] = out["beat_weak_at"]
-    return out
+    return apply_marks(out, track.labels)
 
 
 def _mtime(f: Path) -> float:
