@@ -522,7 +522,7 @@ def train_phrase(cv: bool = typer.Option(True, help="Leave-one-track-out cross-v
                  save: bool = typer.Option(True, help="Train on every marked track and save the model.")):
     """Train the learned 8-count model (phrase_net) on your hand-marked tracks. Needs torch.
 
-    Cross-validation trains on all tracks but one and scores the held-out track on both beat models' grids,
+    Cross-validation trains on all tracks but one and scores the held-out track on the selected beat model's grid,
     next to the hand-tuned cue model. Tracks need new-style features (`beattagger features --labelled`).
     """
     from .annotation import beat_metrics
@@ -542,7 +542,7 @@ def train_phrase(cv: bool = typer.Option(True, help="Leave-one-track-out cross-v
         raise typer.Exit(1)
     n_lab = sum(int((e.y >= 0).sum()) for k in keys for e in ex[k] if e.grid == "marked")
     console.print(f"{len(keys)} tracks, {n_lab} labelled beats")
-    models = [m for m in config.BEAT_MODELS if all(by_key[k][0].has_model(m) for k in keys)]
+    models = [config.BEAT_MODEL]  # trained and scored on the selected beat model's grid only
     p_net, p_cue = _phrase_params(store), _phrase_params(store)
     p_net.method, p_cue.method = "net", "cues"
 

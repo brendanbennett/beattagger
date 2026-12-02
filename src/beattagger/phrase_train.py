@@ -1,9 +1,11 @@
 """Training and cross-validation for the learned 8-count model (phrase_net.py). Needs torch.
 
-Training examples come from every hand-marked track, on three beat grids each:
+Training examples come from every hand-marked track, on two beat grids each:
   * the hand-marked beats themselves (clean labels),
-  * the re-tracked allin1 and Beat This! grids, each beat taking the count of the marked beat within 70 ms
-    (beats with no marked beat nearby are unlabelled), so the model also sees the grid errors it will meet.
+  * the selected beat model's grid (config.BEAT_MODEL, the salsa model's beats after beats.regularise), each beat
+    taking the count of the marked beat within 70 ms (beats with no marked beat nearby are unlabelled), so the model
+    also sees the grid errors it will meet. The other beat models' grids aren't used: their errors (octave slips,
+    pop downbeats) aren't the ones the salsa grid makes.
 Only the reviewed part, outside unmetered regions, is labelled. Training crops random windows of beats and
 transposes the chroma by a random number of semitones.
 """
@@ -25,7 +27,7 @@ TOL = 0.07
 @dataclass
 class Example:
     key: str
-    grid: str          # "marked", "allin1" or "beatthis"
+    grid: str          # "marked" or the beat model's name
     x: np.ndarray      # (n, D)
     y: np.ndarray      # (n,) count 0..7, or -1 = unlabelled
 
@@ -46,24 +48,16 @@ def build_examples(items, params: PhraseParams | None = None) -> dict[str, list[
     """{track key: [Example per grid]} for (track, labels) pairs whose features are new enough."""
     p = params or PhraseParams()
     out: dict[str, list[Example]] = {}
-    saved = config.BEAT_MODEL
-    try:
-        for t, lab in items:
-            ann = lab.get("annotation")
-            if not ann or not ann.get("reviewed_until") or not phrase_net.has_features(t):
-                continue
-            exs = []
-            mb = np.array([b[0] for b in ann["beats"]], dtype=float)
-            exs.append(Example(t.key, "marked", phrase_net.beat_inputs(t, mb), _labels_for(ann, mb)))
-            for m in config.BEAT_MODELS:
-                config.BEAT_MODEL = m
-                if not t.has_model(m):
-                    continue
-                beats = beat_grid(t, p).beats
-                exs.append(Example(t.key, m, phrase_net.beat_inputs(t, beats), _labels_for(ann, beats)))
-            out[t.key] = exs
-    finally:
-        config.BEAT_MODEL = saved
+    for t, lab in items:
+        ann = lab.get("annotation")
+        if not ann or not ann.get("reviewed_until") or not phrase_net.has_features(t):
+            continue
+        mb = np.array([b[0] for b in ann["beats"]], dtype=float)
+        exs = [Example(t.key, "marked", phrase_net.beat_inputs(t, mb), _labels_for(ann, mb))]
+        if t.has_model(config.BEAT_MODEL):
+            beats = beat_grid(t, p).beats
+            exs.append(Example(t.key, config.BEAT_MODEL, phrase_net.beat_inputs(t, beats), _labels_for(ann, beats)))
+        out[t.key] = exs
     return out
 
 
@@ -151,7 +145,7 @@ def train(examples: list[Example], *, steps: int = 1500, crop: int = 256, batch:
         sched.step()
     net.eval()
     w = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in net.state_dict().items()}
-    info = {"dilations": list(phrase_net.DILATIONS), "steps": steps, "D": D,
+    info = {"dilations": list(phrase_net.DILATIONS), "steps": steps, "D": D, "model_acts": list(phrase_net.MODEL_ACTS),
             "features_version": phrase_net.FEATURES_VERSION}
     return phrase_net.PhraseNet(w, mean.astype(np.float32), std.astype(np.float32), info)
 

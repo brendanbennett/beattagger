@@ -10,7 +10,9 @@ Per-beat inputs (see `beat_inputs`):
             energies as separate inputs. Training transposes all of them together (12x augmentation).
   onsets    per-stem onset strength at the four 16ths of the beat (drums split into low/mid/high)
   loudness  per-stem RMS, z-scored per track
-  models    allin1's and Beat This!'s beat and downbeat activations, absolute and relative to neighbours
+  models    the fine-tuned salsa Beat This!'s beat and downbeat activations (its downbeats are the 1s and 5s),
+            absolute and relative to neighbours. Nets trained before 2026-12-02 used allin1's and stock Beat
+            This!'s instead; a net's info["model_acts"] says which (LEGACY_ACTS when it's missing).
   tempo     log ratio of this beat's length to the median (flags grid glitches)
 
 Inference is pure numpy (the weights live in models/phrase_net.npz); training (`phrase_train.py`) needs torch.
@@ -29,6 +31,8 @@ FPS = 100
 FEATURES_VERSION = 2   # needs constant-Q chroma (analysis.FEATURES_VERSION >= 2)
 N_CHROMA = 4           # (bass, other) x (on-beat half, "and" half), 12 bins each, first in the input vector
 DILATIONS = (1, 2, 4, 8, 16, 32)
+MODEL_ACTS = ("bs_beat", "bs_downbeat")                                    # what new nets are trained on
+LEGACY_ACTS = ("act_beat", "act_downbeat", "bt_beat", "bt_downbeat")       # allin1 + stock Beat This!
 
 
 def has_features(track) -> bool:
@@ -55,10 +59,10 @@ def _zscore(x: np.ndarray) -> np.ndarray:
     return (x - np.median(x, axis=0)) / (np.std(x, axis=0) + 1e-6)
 
 
-def _model_acts(track, beats: np.ndarray) -> np.ndarray:
+def _model_acts(track, beats: np.ndarray, keys=MODEL_ACTS) -> np.ndarray:
     a = track.arrays
     cols = []
-    for key in ("act_beat", "act_downbeat", "bt_beat", "bt_downbeat"):
+    for key in keys:
         act = a.get(key)
         p = beat_downbeat_prob(beats, act) if act is not None else np.zeros(len(beats))
         cols.append(p)
@@ -69,8 +73,9 @@ def _model_acts(track, beats: np.ndarray) -> np.ndarray:
     return np.stack(cols, axis=1)
 
 
-def beat_inputs(track, beats: np.ndarray) -> np.ndarray:
-    """(n beats, D) float32 network input for these beat times."""
+def beat_inputs(track, beats: np.ndarray, acts=MODEL_ACTS) -> np.ndarray:
+    """(n beats, D) float32 network input for these beat times. `acts`: the activation arrays to include (a
+    net's `acts`, so older nets get the inputs they were trained on)."""
     beats = np.asarray(beats, dtype=float)
     a = track.arrays
     n = len(beats)
@@ -83,7 +88,7 @@ def beat_inputs(track, beats: np.ndarray) -> np.ndarray:
     rms = _zscore(np.log(f["f_rms"].T + 1e-4))                                     # (n, 4)
     ibi = np.append(np.diff(beats), np.median(np.diff(beats)))
     tempo = np.log(ibi / np.median(ibi))[:, None]
-    x = np.concatenate([shape.reshape(n, N_CHROMA * 12), log_e, onsets, rms, _model_acts(track, beats),
+    x = np.concatenate([shape.reshape(n, N_CHROMA * 12), log_e, onsets, rms, _model_acts(track, beats, acts),
                         np.clip(tempo, -1, 1)], axis=1)
     return np.nan_to_num(x).astype(np.float32)
 
@@ -129,6 +134,10 @@ class PhraseNet:
         mean, std = w.pop("_mean"), w.pop("_std")
         info = json.loads(bytes(w.pop("_info")).decode())
         return cls(w, mean, std, info)
+
+    @property
+    def acts(self) -> tuple[str, ...]:
+        return tuple(self.info.get("model_acts", LEGACY_ACTS))
 
     def log_probs(self, x: np.ndarray) -> np.ndarray:
         """(n, D) inputs -> (n, 8) log P(count = 1..8)."""

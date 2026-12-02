@@ -135,7 +135,7 @@ def compute(track, params) -> dict:
 
     net = phrase_net.load_model(config.home() / "models")
     if ph.params.method != "cues" and net is not None and phrase_net.has_features(track):
-        logp = net.log_probs(phrase_net.beat_inputs(track, beats))
+        logp = net.log_probs(phrase_net.beat_inputs(track, beats, net.acts))
         off = int(track.labels.get("downbeat_offset", 0))
         if off:
             logp = np.roll(logp, off, axis=1)

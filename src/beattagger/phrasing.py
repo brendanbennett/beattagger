@@ -52,6 +52,8 @@ class PhraseParams:
     beat_source: str = "auto"        # "retrack" (one consistent tempo octave), "allin1"/"raw" (the beat model's own
                                      # beats), or "auto": raw for the fine-tuned salsa model (it follows tempo changes
                                      # and fast tempos that the re-tracker's single octave can't), retrack otherwise
+    beat_clean: bool = True          # raw beats: drop spurious extra beats / fill skipped ones in fills and transitions
+                                     # that break the surrounding tempo for under ~5 s (beats.regularise)
     max_bpm: float = 320.0           # fastest quarter-note tempo the re-tracker will choose
     octave_ratio: float = 0.5        # how well a double tempo must be supported to be preferred
     floor_bpm: float = 125.0         # keep doubling the re-tracked tempo while it is slower than this
@@ -393,7 +395,7 @@ def analyse_phrasing(track: Track, params: PhraseParams | None = None, *, downbe
 def _net_phrasing(track: Track, p: PhraseParams, grid: BeatGrid, net, downbeat_offset: int = 0) -> Phrasing:
     from . import phrase_net
     beats = grid.beats
-    logp = net.log_probs(phrase_net.beat_inputs(track, beats))
+    logp = net.log_probs(phrase_net.beat_inputs(track, beats, net.acts))
     if downbeat_offset:  # manual correction: the 1 is `downbeat_offset` beats later than predicted
         logp = np.roll(logp, downbeat_offset, axis=1)
     jump = p.net_jump_cost if p.net_jump_cost is not None else float(net.info.get("jump_cost", 8.0))
@@ -430,7 +432,7 @@ def beat_grid(track: Track, p: PhraseParams | None = None) -> BeatGrid:
         source = "raw" if config.BEAT_MODEL == "salsa" and not factor else "retrack"
     return track_beats(track.arrays, mb, act_beat=track.act("beat"), max_bpm=p.max_bpm,
                        octave_ratio=p.octave_ratio, floor_bpm=p.floor_bpm, onset_weight=p.onset_weight, tempo_factor=factor,
-                       source=source)
+                       source=source, clean=p.beat_clean)
 
 
 def _offset_bars(bars: Bars, k: int) -> Bars:
