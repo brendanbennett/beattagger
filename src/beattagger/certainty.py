@@ -36,8 +36,9 @@ from pathlib import Path
 import numpy as np
 
 from . import config
+from .beats import typical_ibi
 
-VERSION = 5
+VERSION = 6
 BEAT_ACT = 0.5
 WINDOW = 32
 MARGIN = 4.0
@@ -65,21 +66,13 @@ def keywords(cert: dict) -> list[str]:
     return out
 
 
-def _typical(ibi: np.ndarray) -> float:
-    """Mean beat interval, ignoring intervals more than 25% off the median (extra or missing beats).
-    Beat times are 20 ms frames, so the mean is needed for precision; the median alone jumps a frame at a time."""
-    m = float(np.median(ibi))
-    ok = np.abs(ibi / m - 1) < 0.25
-    return float(ibi[ok].mean()) if ok.any() else m
-
-
 def tempo_change(beats: np.ndarray) -> dict:
     out: dict = {"tempo_change": None, "change_at": None}
     ibi = np.diff(beats)
     if len(ibi) < 8:
         return out
     mid = (beats[1:] + beats[:-1]) / 2
-    main = _typical(ibi)
+    main = typical_ibi(ibi)
     played = ibi <= GAP
     h = CHANGE_WINDOW / 2
     lo, hi = np.searchsorted(mid, mid - h), np.searchsorted(mid, mid + h)
@@ -90,7 +83,7 @@ def tempo_change(beats: np.ndarray) -> dict:
         x = ibi[a:b][played[a:b]]
         if len(x) < 6:
             continue
-        r = np.log(main / _typical(x))
+        r = np.log(main / typical_ibi(x))
         if abs(r) > abs(best):
             best, at = r, float(mid[j])
     out["tempo_change"] = round(float(np.expm1(best)), 4)

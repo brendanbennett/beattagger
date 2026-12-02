@@ -169,7 +169,7 @@ const COLUMNS = [
       const v = chosen(t);
       if (v == null) return `<td class="n hint">${t.certainty_pending ? "…" : "–"}</td>`;
       const changed = S.bpm[t.key] != null;
-      const tip = `estimate ${fmtBpm(t.est_bpm)} (${S.status?.bpm_mode || "?"} convention${t.grid_bpm ? `, beat grid ${fmtBpm(t.grid_bpm)}` : ""}, analysis ${fmtBpm(t.analysed_bpm)})`;
+      const tip = `estimate ${fmtBpm(t.est_bpm)} (${S.status?.bpm_mode || "?"} convention${t.grid_bpm ? ` on the beat grid's ${fmtBpm(t.grid_bpm)}` : ""}; allin1 said ${fmtBpm(t.analysed_bpm)})`;
       return `<td class="n"><span class="est" title="${esc(tip)}">` +
         `<button data-half="${esc(t.key)}" title="Halve">½</button>` +
         `<input type="number" step="1" min="20" max="400" data-bpm="${esc(t.key)}" value="${Math.round(v)}" class="${changed ? "changed" : ""}">` +
@@ -239,7 +239,7 @@ function render() {
   const pending = S.rows.filter(t => t.certainty_pending).length;
   const todo = S.rows.filter(needsWrite).length;
   $("hint").textContent = [pending && `Scoring tracks: ${pending} of ${S.rows.length} to go…`,
-    S.status && !S.status.tempo_model && S.status.bpm_mode === "auto" && "No BPM convention trained yet (beattagger train), so the estimate is the analysis tempo: use ½ / ×2 to match your tags."
+    S.status && !S.status.tempo_model && S.status.bpm_mode === "auto" && "No BPM convention trained yet (beattagger train --what tempo), so the estimate is the beat-grid tempo as it is: use ½ / ×2 to match your tags."
   ].filter(Boolean).join(" ");
   $("count").textContent = S.rows.length ? `${list.length} listed · ${todo} to write · ${S.rows.length} analysed` : "";
   $("write-sel").disabled = !S.sel.size || S.busy.size > 0;

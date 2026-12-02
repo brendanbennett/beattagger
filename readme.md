@@ -96,8 +96,9 @@ beattagger listen quimbara -s 2:15 -d 40
 * Phrasing method (`models/phrasing.json`, `"method"`): `auto` (default) uses the learned model when
   `models/phrase_net.npz` exists and the track has new features (`features_version` 2), and the cue model
   otherwise. `cues` and `net` force one of them.
-* `BEATTAGGER_BPM_MODE`: `auto` (default) follows the convention learned by `train`; until then it writes
-  allin1's raw estimate as before. Other values: `beat` (quarter notes) and `half`.
+* `BEATTAGGER_BPM_MODE`: `auto` (default) follows the convention learned by `train`: a factor on the beat-grid tempo,
+  per genre (x0.5 for half-time salsa); until then it writes the grid tempo as it is. Other values: `beat` (quarter
+  notes) and `half`.
 * Watcher: `TAG_GENRE`, `TAG_PHRASING` (default false), `OPUS_BITRATE`, `STABLE_SECS`.
 
 ### Comment keywords (for smart playlists)

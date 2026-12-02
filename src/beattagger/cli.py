@@ -787,11 +787,11 @@ def train(paths: List[Path] = PathsArg,
     console.print(f"{len(items)} analysed tracks ({len(files) - len(items)} files skipped: not analysed or duplicates)")
     if what in ("tempo", "all"):
         m = train_tempo(items, store.models_dir / "tempo.json", min_count=min_count)
-        console.print(f"[b]BPM convention[/]: tags agree with the detected tempo "
-                      f"{m['raw_agreement']:.0%} as-is, {m['agreement']:.0%} after folding into "
-                      f"[b]{m['lo']:.0f}-{2 * m['lo']:.0f}[/] bpm  (ratios tag/detected: {m['ratios']})")
+        console.print(f"[b]BPM convention[/]: tags agree with the grid tempo "
+                      f"{m['raw_agreement']:.0%} as-is, {m['agreement']:.0%} at [b]x{m['factor']:g}[/]"
+                      f"  (n={m['n']}, ratios tag/grid: {m['ratios']})")
         for g, d in m["by_genre"].items():
-            console.print(f"  {g:<12} {d['lo']:.0f}-{2 * d['lo']:.0f} bpm  agreement {d['agreement']:.0%}  (n={d['n']})")
+            console.print(f"  {g:<12} x{d['factor']:<5g} agreement {d['agreement']:.0%}  (n={d['n']})")
     if what in ("genre", "all"):
         rep = train_genre(items, store.models_dir / "genre.joblib", min_count=min_count)
         tab = Table("genre", "tracks", "precision", "recall", "F1", box=None, header_style="bold",

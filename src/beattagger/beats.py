@@ -22,9 +22,22 @@ FPS = 100
 @dataclass
 class BeatGrid:
     beats: np.ndarray
-    bpm: float           # median quarter-note tempo of the grid
+    bpm: float           # quarter-note tempo of the grid (grid_tempo)
     source: str          # "retrack" or "allin1"
     factor: float = 1.0  # grid tempo / allin1 tempo, e.g. 2.0 when allin1 tracked half notes
+
+
+def typical_ibi(ibi: np.ndarray) -> float:
+    """Mean beat interval, ignoring intervals more than 25% off the median (extra or missing beats).
+    Beat times are 20 ms frames, so the mean is needed for precision; the median alone jumps a frame at a time
+    (176.5, 187.5, 200 bpm...)."""
+    m = float(np.median(ibi))
+    ok = np.abs(ibi / m - 1) < 0.25
+    return float(ibi[ok].mean()) if ok.any() else m
+
+
+def grid_tempo(beats: np.ndarray) -> float:
+    return 60 / typical_ibi(np.diff(beats)) if len(beats) > 1 else float("nan")
 
 
 def _norm(x: np.ndarray) -> np.ndarray:
@@ -179,7 +192,7 @@ def track_beats(arrays: dict, model_beats: np.ndarray, *, act_beat: np.ndarray |
     a_bpm = 60 / np.median(np.diff(allin1_beats)) if len(allin1_beats) > 1 else float("nan")
     act = act_beat if act_beat is not None else arrays.get("act_beat")
     if source in ("allin1", "raw") or act is None:
-        return BeatGrid(allin1_beats, float(a_bpm), "allin1")
+        return BeatGrid(allin1_beats, grid_tempo(allin1_beats), "allin1")
     act = np.asarray(act, dtype=float)
     if tempo_factor:  # manual override: a multiple of allin1's tempo
         period = FPS * 60 / (a_bpm * tempo_factor)
@@ -192,5 +205,5 @@ def track_beats(arrays: dict, model_beats: np.ndarray, *, act_beat: np.ndarray |
     periods = local_periods(nov, period)
     beats = dp_track(nov, periods)
     beats = _align(beats, allin1_beats)
-    bpm = 60 / np.median(np.diff(beats)) if len(beats) > 1 else float("nan")
+    bpm = grid_tempo(beats)
     return BeatGrid(beats, float(bpm), "retrack", float(bpm / a_bpm) if a_bpm == a_bpm else 1.0)

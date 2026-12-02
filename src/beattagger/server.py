@@ -131,7 +131,7 @@ def _tag_row(store: Store, t, c: dict | None) -> dict:
             "tag_bpm": ti.bpm, "bpm_auto": ti.bpm_is_auto, "keywords": ti.keywords,
             "writable": os.access(path, os.W_OK)}
     grid = row.get("grid_bpm")
-    if grid is not None or (config.BPM_MODE not in ("beat", "half") and not (store.models_dir / "tempo.json").exists()):
+    if grid is not None:
         try:
             row["est_bpm"] = round(tag_bpm(t, store, config.BPM_MODE, ti.genres, grid=grid), 1)
         except Exception:

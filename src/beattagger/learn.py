@@ -166,23 +166,27 @@ def fold_bpm(bpm: float, lo: float) -> float:
     return bpm
 
 
-def _best_lo(pairs: list[tuple[float, float]]) -> tuple[float, float]:
-    """Pick the octave window [lo, 2lo) that makes folded detected BPMs agree most with tagged ones."""
-    best = (60.0, -1.0)
-    for lo in np.arange(40, 130, 1.0):
-        agree = np.mean([abs(fold_bpm(d, lo) - t) / t < 0.04 for d, t in pairs])
-        if agree > best[1] + 1e-9:
-            best = (float(lo), float(agree))
-    return best
+FACTORS = (0.25, 0.5, 1.0, 2.0)
+
+
+def _agree(pairs, f: float) -> float:
+    return float(np.mean([abs(d * f - t) / t < 0.04 for d, t in pairs]))
+
+
+def _best_factor(pairs: list[tuple[float, float]]) -> tuple[float, float]:
+    """The multiple of the grid tempo (x0.5 = half-time) that agrees with the most tagged BPMs."""
+    return max(((f, _agree(pairs, f)) for f in FACTORS), key=lambda x: (x[1], x[0] == 1.0))
 
 
 def train_tempo(items: list[tuple[Track, TagInfo]], out: Path, min_count: int = 5) -> dict:
+    """Your BPM convention as a factor on the grid tempo, overall and per genre (salsa is tagged half-time).
+    A factor rather than an octave window: slow and fast salsa are both half-time, which a window can't say."""
     pairs = [(grid_bpm(t), ti.bpm, ti.genres) for t, ti in items if ti.bpm and not ti.bpm_is_auto]
     pairs = [x for x in pairs if np.isfinite(x[0])]
     if not pairs:
         raise SystemExit("No manually tagged BPMs found (tags marked 'bpm-auto' are ignored).")
-    lo, agree = _best_lo([(d, t) for d, t, _ in pairs])
-    raw_agree = float(np.mean([abs(d - t) / t < 0.04 for d, t, _ in pairs]))
+    factor, agree = _best_factor([(d, t) for d, t, _ in pairs])
+    raw_agree = _agree([(d, t) for d, t, _ in pairs], 1.0)
     ratios = Counter(
         "x0.5" if abs(t / d - 0.5) < 0.03 else "x1" if abs(t / d - 1) < 0.04 else "x2" if abs(t / d - 2) < 0.06
         else "other" for d, t, _ in pairs)
@@ -190,9 +194,9 @@ def train_tempo(items: list[tuple[Track, TagInfo]], out: Path, min_count: int = 
     for g in sorted({g for *_, gs in pairs for g in gs}):
         sub = [(d, t) for d, t, gs in pairs if g in gs]
         if len(sub) >= min_count:
-            glo, gag = _best_lo(sub)
-            by_genre[g] = {"lo": glo, "agreement": gag, "n": len(sub)}
-    model = {"lo": lo, "agreement": agree, "raw_agreement": raw_agree, "n": len(pairs),
+            gf, gag = _best_factor(sub)
+            by_genre[g] = {"factor": gf, "agreement": gag, "n": len(sub)}
+    model = {"factor": factor, "agreement": agree, "raw_agreement": raw_agree, "n": len(pairs),
              "ratios": dict(ratios), "by_genre": by_genre}
     out.write_text(json.dumps(model, indent=1))
     return model
@@ -200,19 +204,21 @@ def train_tempo(items: list[tuple[Track, TagInfo]], out: Path, min_count: int = 
 
 def tag_bpm(track: Track, store: Store, mode: str, genres: list[str] | None = None,
             grid: float | None = None) -> float:
-    """BPM to write, following the configured convention. `grid`: the grid tempo if already known."""
-    f = store.models_dir / "tempo.json"
-    if mode not in ("beat", "half") and not f.exists():  # not trained yet: keep the old behaviour (allin1's own estimate)
-        return track.bpm
-    bpm = grid if grid is not None else grid_bpm(track)  # the grid takes ~30 ms: only when needed
+    """BPM to write, following the configured convention. `grid`: the grid tempo if already known.
+    `auto` before `train` has learned a convention writes the grid tempo as it is."""
+    bpm = grid if grid is not None else grid_bpm(track)
     if mode == "beat":
         return bpm
     if mode == "half":
         return fold_bpm(bpm, 55.0) if bpm >= 110 else bpm
+    f = store.models_dir / "tempo.json"
+    if not f.exists():
+        return bpm
     m = json.loads(f.read_text())
-    lo = m["lo"]
-    for g in reversed(genres or []):  # most specific genre last in "Latin; Salsa; Mambo"
-        if g in m["by_genre"] and m["by_genre"][g]["agreement"] > m["agreement"]:
-            lo = m["by_genre"][g]["lo"]
-            break
-    return fold_bpm(bpm, lo)
+    if "factor" not in m:  # an old octave-window model
+        lo = next((m["by_genre"][g]["lo"] for g in reversed(genres or [])
+                   if g in m["by_genre"] and m["by_genre"][g]["agreement"] > m["agreement"]), m["lo"])
+        return fold_bpm(bpm, lo)
+    # the track's genre whose convention is clearest (e.g. "Salsa" over "Latin"), else the overall one
+    known = [m["by_genre"][g] for g in genres or [] if g in m["by_genre"]]
+    return bpm * max(known, key=lambda d: d["agreement"])["factor"] if known else bpm * m["factor"]
