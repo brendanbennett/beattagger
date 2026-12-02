@@ -232,36 +232,62 @@ function visible() {
   });
 }
 
+// Ticking a box or changing one row only touches that row: rebuilding (and re-laying-out) the whole table of ~900
+// rows, each with an input, takes long enough to notice. render() is for filter / sort / reload.
+const rowHtml = t => `<tr data-key="${esc(t.key)}"${S.sel.has(t.key) ? ` class="sel"` : ""}>${COLUMNS.map(c => c.cell(t)).join("")}</tr>`;
+const rowEl = key => $("list").querySelector(`tr[data-key="${CSS.escape(key)}"]`);
+
 function render() {
   const list = visible();
+  S.listed = list;
   const keys = new Set(list.map(t => t.key));
   for (const k of [...S.sel]) if (!keys.has(k)) S.sel.delete(k);
-  const pending = S.rows.filter(t => t.certainty_pending).length;
-  const todo = S.rows.filter(needsWrite).length;
-  $("hint").textContent = [pending && `Scoring tracks: ${pending} of ${S.rows.length} to go…`,
-    S.status && !S.status.tempo_model && S.status.bpm_mode === "auto" && "No BPM convention trained yet (beattagger train --what tempo), so the estimate is the beat-grid tempo as it is: use ½ / ×2 to match your tags."
-  ].filter(Boolean).join(" ");
-  $("count").textContent = S.rows.length ? `${list.length} listed · ${todo} to write · ${S.rows.length} analysed` : "";
-  $("write-sel").disabled = !S.sel.size || S.busy.size > 0;
-  $("write-sel").textContent = S.sel.size ? `Write selected (${S.sel.size})` : "Write selected";
   if (!list.length) {
     $("list").innerHTML = `<div class="empty">${S.rows.length ? "Nothing to show with this filter." : "Nothing analysed yet."}</div>`;
-    return;
+    return updateBar();
   }
   const head = COLUMNS.map(c => c.head ? `<th>${c.head()}</th>` :
     `<th class="${c.sort ? "sortable" : ""}${c.num ? " n" : ""}${c.id === sortBy.col ? " sorted" : ""}" ${c.sort ? `data-sort="${c.id}"` : ""} title="${esc(c.title || "")}">` +
     `${esc(c.label)}${c.id === sortBy.col ? `<span class="arrow">${sortBy.dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`).join("");
   const scroll = $("list").scrollTop;
   const focus = document.activeElement?.dataset?.bpm;
-  $("list").innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>` +
-    list.map(t => `<tr data-key="${esc(t.key)}"${S.sel.has(t.key) ? ` class="sel"` : ""}>${COLUMNS.map(c => c.cell(t)).join("")}</tr>`).join("") +
-    `</tbody></table>`;
+  $("list").innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${list.map(rowHtml).join("")}</tbody></table>`;
   $("list").scrollTop = scroll;
   if (focus) $("list").querySelector(`[data-bpm="${CSS.escape(focus)}"]`)?.focus();
-  const selectable = list.filter(t => !t.missing && t.writable).map(t => t.key);
-  const all = $("selall");
-  all.checked = selectable.length > 0 && selectable.every(k => S.sel.has(k));
-  all.onchange = () => { for (const k of selectable) all.checked ? S.sel.add(k) : S.sel.delete(k); render(); };
+  $("selall").onchange = ev => {
+    for (const t of selectable()) {
+      ev.target.checked ? S.sel.add(t.key) : S.sel.delete(t.key);
+      const tr = rowEl(t.key);
+      if (tr) { tr.classList.toggle("sel", ev.target.checked); tr.querySelector("[data-sel]").checked = ev.target.checked; }
+    }
+    updateBar();
+  };
+  updateBar();
+}
+
+const selectable = () => (S.listed || []).filter(t => !t.missing && t.writable);
+
+// counts, hint, the Write selected button and the select-all box
+function updateBar() {
+  const pending = S.rows.filter(t => t.certainty_pending).length;
+  const todo = S.rows.filter(needsWrite).length;
+  $("hint").textContent = [pending && `Scoring tracks: ${pending} of ${S.rows.length} to go…`,
+    S.status && !S.status.tempo_model && S.status.bpm_mode === "auto" && "No BPM convention trained yet (beattagger train --what tempo), so the estimate is the beat-grid tempo as it is: use ½ / ×2 to match your tags."
+  ].filter(Boolean).join(" ");
+  $("count").textContent = S.rows.length ? `${(S.listed || []).length} listed · ${todo} to write · ${S.rows.length} analysed` : "";
+  $("write-sel").disabled = !S.sel.size || S.busy.size > 0;
+  $("write-sel").textContent = S.sel.size ? `Write selected (${S.sel.size})` : "Write selected";
+  const sel = selectable(), all = $("selall");
+  if (all) all.checked = sel.length > 0 && sel.every(t => S.sel.has(t.key));
+}
+
+function updateRow(t) {
+  const tr = rowEl(t.key);
+  if (!tr) return render();
+  const focus = document.activeElement?.dataset?.bpm === t.key;
+  tr.outerHTML = rowHtml(t);
+  if (focus) rowEl(t.key)?.querySelector("[data-bpm]")?.focus();
+  updateBar();
 }
 
 // one delegated handler for the table
@@ -277,12 +303,15 @@ $("list").addEventListener("click", ev => {
   const t = S.rows.find(r => r.key === (d.half || d.double || d.reset || d.write));
   if (!t) return;
   if (d.half || d.double) setBpm(t, chosen(t) * (d.half ? 0.5 : 2));
-  else if (d.reset) { delete S.bpm[t.key]; saveBpm(); render(); }
+  else if (d.reset) { delete S.bpm[t.key]; saveBpm(); updateRow(t); }
   else if (d.write) writeRows([t]);
 });
 $("list").addEventListener("change", ev => {
   const el = ev.target;
-  if (el.dataset.sel) { el.checked ? S.sel.add(el.dataset.sel) : S.sel.delete(el.dataset.sel); render(); }
+  if (el.dataset.sel) {
+    el.checked ? S.sel.add(el.dataset.sel) : S.sel.delete(el.dataset.sel);
+    el.closest("tr").classList.toggle("sel", el.checked); updateBar();
+  }
   if (el.dataset.bpm) { const t = S.rows.find(r => r.key === el.dataset.bpm); const v = parseFloat(el.value); if (t && v > 0) setBpm(t, v); }
 });
 $("list").addEventListener("keydown", ev => {
@@ -296,23 +325,25 @@ function setBpm(t, v) {
   v = Math.round(v * 10) / 10;
   S.stick.add(t.key);
   if (t.est_bpm != null && Math.abs(v - t.est_bpm) < 0.05) delete S.bpm[t.key]; else S.bpm[t.key] = v;
-  saveBpm(); render();
+  saveBpm(); updateRow(t);
 }
 
 async function writeRows(rows) {
   rows = rows.filter(t => !S.busy.has(t.key));
-  for (const t of rows) { S.busy.add(t.key); S.stick.add(t.key); delete S.errors[t.key]; }
-  render();
-  for (const t of rows) {
+  for (const t of rows) { S.busy.add(t.key); S.stick.add(t.key); delete S.errors[t.key]; updateRow(t); }
+  for (let t of rows) {
     try {
       const fresh = await api("/api/tag", writeBody(t));
       const i = S.rows.findIndex(r => r.key === t.key);
       if (i >= 0) S.rows[i] = fresh;
+      const j = (S.listed || []).findIndex(r => r.key === t.key);
+      if (j >= 0) S.listed[j] = fresh;
       delete S.bpm[t.key]; saveBpm();
       S.sel.delete(t.key);
+      t = fresh;
     } catch (e) { S.errors[t.key] = e.message; }
     S.busy.delete(t.key);
-    render();
+    updateRow(t);
   }
 }
 $("write-sel").onclick = () => {
