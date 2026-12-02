@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>beattagger · Tag</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --line: #2c313a; --text: #e6e8eb; --dim: #8a919c;
+    --accent: #a78bfa; --ok: #22c55e; --warn: #f5c542; --bad: #ef4444; --info: #4fb3e8; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, sans-serif;
+         display: flex; flex-direction: column; overflow: hidden; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 12px; flex: none;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header .brand { font-weight: 700; font-size: 14px; }
+  nav a { padding: 4px 10px; border-radius: 5px; color: var(--dim); }
+  nav a.here { color: var(--text); background: #262a32; }
+  .spacer { flex: 1; }
+  .chip { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--dim); font-size: 12px; }
+  button, input[type=text], input[type=number], select {
+    background: #262a32; color: var(--text); border: 1px solid var(--line); border-radius: 5px;
+    padding: 4px 9px; font: inherit; }
+  button:hover:not(:disabled) { border-color: var(--accent); cursor: pointer; }
+  button:disabled { opacity: .45; }
+  button.primary { background: #4c3f8f; border-color: #6d5bd0; }
+  button.small { padding: 1px 7px; font-size: 12px; }
+  label { color: var(--dim); display: inline-flex; gap: 4px; align-items: center; }
+  .hint { color: var(--dim); font-size: 12px; }
+  .err { color: var(--bad); }
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 12px 0; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .tools h1 { font-size: 15px; margin: 0; }
+  #filter { width: 220px; }
+  #hint:empty { display: none; }
+  #hint { margin-bottom: 6px; }
+  .table-wrap { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 4px 6px; border-bottom: 1px solid #22262d; text-align: left; white-space: nowrap; }
+  th { color: var(--dim); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--bg);
+       z-index: 1; user-select: none; box-shadow: inset 0 -1px var(--line); }
+  th.sortable { cursor: pointer; }
+  th.sortable:hover, th.sorted { color: var(--text); }
+  th .arrow { color: var(--accent); font-size: 10px; margin-left: 3px; }
+  th.n, td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  td.name .sub { color: var(--dim); font-size: 11px; }
+  td.genre { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+  tbody tr:hover { background: #1b1e24; }
+  tr.sel { background: #211d33; }
+  .cert { font-variant-numeric: tabular-nums; }
+  .cert.lo { color: var(--bad); } .cert.mid { color: var(--warn); } .cert.hi { color: var(--ok); }
+  .est { display: inline-flex; align-items: center; gap: 3px; }
+  .est input { width: 62px; padding: 1px 4px; text-align: right; font-variant-numeric: tabular-nums; }
+  .est input.changed { border-color: var(--warn); color: var(--warn); }
+  .est button { padding: 0 5px; font-size: 11px; min-width: 24px; }
+  .tagged.diff { color: var(--warn); }
+  .pill { font-size: 10.5px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line); color: var(--dim);
+          white-space: nowrap; margin-left: 3px; }
+  .pill.marked { color: var(--warn); border-color: #6a5a1e; }
+  .pill.done { color: var(--ok); border-color: #1d5a35; }
+  .kw { font: 11.5px ui-monospace, monospace; }
+  .kw .new { color: var(--warn); }
+  .kw .gone { color: var(--bad); text-decoration: line-through; }
+  .kw .same { color: var(--dim); }
+  .state.ok { color: var(--ok); }
+  .empty { color: var(--dim); padding: 12px 2px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">beattagger</span>
+  <nav><a href="/">Analyse</a><a href="/tag" class="here">Tag</a><a href="/mark">Mark</a></nav>
+  <span class="spacer"></span>
+  <span id="chips"></span>
+</header>
+<main>
+  <div class="tools">
+    <h1>Tag files</h1><span class="hint" id="count"></span>
+    <span class="spacer"></span>
+    <input id="filter" type="text" placeholder="filter title, artist, genre…">
+    <select id="show" title="Which tracks to list">
+      <option value="todo">needs writing</option>
+      <option value="bpm">BPM differs</option>
+      <option value="auto">BPM unconfirmed (auto)</option>
+      <option value="unsure">unsure (beats or 8-count)</option>
+      <option value="all">all</option>
+    </select>
+    <label title="Also update the comment keywords (phr-/cnt-/beat-/tempo-) when writing"><input type="checkbox" id="kw" checked> comment keywords</label>
+    <button id="write-sel" class="primary" disabled>Write selected</button>
+  </div>
+  <div class="hint" id="hint"></div>
+  <div class="table-wrap" id="list"><div class="empty">loading…</div></div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("bt." + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("bt." + k, JSON.stringify(v)); } catch (e) {} },
+};
+async function api(url, body) {
+  const r = await fetch(url, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json();
+  if (!r.ok || d.error) throw new Error(d.error || r.statusText);
+  return d;
+}
+
+// rows from /api/tags; bpm: key -> the BPM chosen here (after ½ / ×2 / typing), kept until written
+const S = { rows: [], status: null, sel: new Set(), bpm: store.get("tagBpm", {}), busy: new Set(), errors: {}, stick: new Set() };
+const saveBpm = () => store.set("tagBpm", S.bpm);
+
+// Same thresholds as the Analyse page (comment keywords use certainty.py's: beat 0.95, 8-count 0.90, tempo 25%)
+const LEVELS = { beat: [0.95, 0.99], count: [0.9, 0.97] };
+const CHANGE_LEVELS = [0.05, 0.15];
+const level = (k, v) => v < LEVELS[k][0] ? "lo" : v < LEVELS[k][1] ? "mid" : "hi";
+const scored = t => !t.certainty_pending && !t.certainty_error;
+const fmtLen = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+const fmtBpm = v => v == null ? "–" : (Math.round(v * 10) / 10).toString();
+
+// ------------------------------------------------------------------------------------------- per-row state
+const chosen = t => S.bpm[t.key] ?? t.est_bpm ?? null;
+const bpmDiffers = t => chosen(t) != null && (t.tag_bpm == null || Math.round(chosen(t)) !== Math.round(t.tag_bpm));
+// A BPM the watcher / `tag` wrote is marked bpm-auto; writing it here confirms it (drops the marker).
+const bpmUnconfirmed = t => t.tag_bpm != null && t.bpm_auto;
+const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+const kwDiffers = t => !!t.proposed && !sameSet(t.proposed, t.keywords || []);
+const needsWrite = t => !t.missing && (bpmDiffers(t) || bpmUnconfirmed(t) || ($("kw").checked && kwDiffers(t)));
+const unsure = t => scored(t) && ((t.beat != null && t.beat < 0.95) || (t.count != null && t.count < 0.9));
+
+function writeBody(t) {
+  const body = { key: t.key, keywords: $("kw").checked && !!t.proposed };
+  if (chosen(t) != null && (bpmDiffers(t) || bpmUnconfirmed(t) || S.bpm[t.key] != null)) body.bpm = Math.round(chosen(t));
+  return body;
+}
+
+// ------------------------------------------------------------------------------------------- columns
+function pctCell(t, k) {
+  if (t.certainty_pending) return `<td class="n hint">…</td>`;
+  if (t.certainty_error) return `<td class="n hint" title="${esc(t.certainty_error)}">err</td>`;
+  const v = t[k];
+  if (v == null) return `<td class="n hint">–</td>`;
+  return `<td class="n cert ${level(k, v)}">${Math.floor(v * 100)}%</td>`;
+}
+
+const COLUMNS = [
+  { id: "sel", label: "", head: () => `<input type="checkbox" id="selall" title="Select all listed">`,
+    cell: t => `<td><input type="checkbox" data-sel="${esc(t.key)}" ${S.sel.has(t.key) ? "checked" : ""} ${t.missing || !t.writable ? "disabled" : ""}></td>` },
+  { id: "name", label: "track", dir: 1, sort: t => (t.title || t.name).toLowerCase(), cls: "name",
+    cell: t => {
+      const main = t.title ? `${esc(t.title)} <span class="sub">${esc(t.artist)}</span>` : esc(t.name);
+      const warn = t.missing ? " ⚠ audio not found" : !t.writable ? " ⚠ read-only" : "";
+      return `<td class="name" title="${esc(t.path || t.name)}">${main}${warn ? `<span class="err">${warn}</span>` : ""}</td>`;
+    } },
+  { id: "genre", label: "genre", dir: 1, sort: t => (t.genres || []).join("; ").toLowerCase() || null,
+    cell: t => `<td class="genre" title="${esc((t.genres || []).join("; "))}">${esc((t.genres || []).join("; ")) || "–"}</td>` },
+  { id: "tagged", label: "tagged", num: true, dir: -1, sort: t => t.tag_bpm ?? null, title: "The BPM in the file now (auto = written by the watcher / tag, not confirmed)",
+    cell: t => `<td class="n tagged${bpmDiffers(t) ? " diff" : ""}">${t.tag_bpm == null ? "–" : Math.round(t.tag_bpm)}` +
+               `${t.bpm_auto ? `<span class="pill" title="bpm-auto: not confirmed by hand">auto</span>` : ""}</td>` },
+  { id: "estimate", label: "estimate", num: true, dir: -1, sort: chosen,
+    title: "BPM to write: the estimate, halved / doubled / typed over here",
+    cell: t => {
+      if (t.missing) return `<td class="n hint">–</td>`;
+      const v = chosen(t);
+      if (v == null) return `<td class="n hint">${t.certainty_pending ? "…" : "–"}</td>`;
+      const changed = S.bpm[t.key] != null;
+      const tip = `estimate ${fmtBpm(t.est_bpm)} (${S.status?.bpm_mode || "?"} convention${t.grid_bpm ? `, beat grid ${fmtBpm(t.grid_bpm)}` : ""}, analysis ${fmtBpm(t.analysed_bpm)})`;
+      return `<td class="n"><span class="est" title="${esc(tip)}">` +
+        `<button data-half="${esc(t.key)}" title="Halve">½</button>` +
+        `<input type="number" step="1" min="20" max="400" data-bpm="${esc(t.key)}" value="${Math.round(v)}" class="${changed ? "changed" : ""}">` +
+        `<button data-double="${esc(t.key)}" title="Double">×2</button>` +
+        (changed ? `<button data-reset="${esc(t.key)}" title="Back to the estimate (${fmtBpm(t.est_bpm)})">↺</button>` : "") +
+        `</span></td>`;
+    } },
+  { id: "beat", label: "beats", num: true, dir: 1, sort: t => scored(t) ? t.beat : null, title: "Share of beats the beat model is sure of (beat-sure ≥ 95%)",
+    cell: t => pctCell(t, "beat") },
+  { id: "count", label: "8-count", num: true, dir: 1, sort: t => scored(t) ? t.count : null, title: "Share of the track where the 1-vs-5 choice is clear (cnt-sure ≥ 90%)",
+    cell: t => pctCell(t, "count") },
+  { id: "regularity", label: "regularity", num: true, dir: -1, sort: t => scored(t) && t.tempo_change != null ? Math.abs(Math.log1p(t.tempo_change)) : null,
+    title: "Largest sustained tempo change against the main tempo (tempo-change ≥ 25%)",
+    cell: t => {
+      if (!scored(t) || t.tempo_change == null) return pctCell(t, "tempo_change");
+      const v = t.tempo_change, a = Math.abs(Math.log1p(v));
+      const l = a < Math.log1p(CHANGE_LEVELS[0]) ? "hi" : a < Math.log1p(CHANGE_LEVELS[1]) ? "mid" : "lo";
+      const txt = `${v >= 0 ? "+" : "−"}${Math.round(Math.abs(v) * 100)}%`;
+      if (t.change_at == null) return `<td class="n cert ${l}">${txt}</td>`;
+      return `<td class="n cert ${l}" title="${v >= 0 ? "faster" : "slower"} at ${fmtLen(t.change_at)}: click to open there">` +
+        `<a class="cert ${l}" href="/mark?key=${t.key}&t=${t.change_at}">${txt}</a></td>`; } },
+  { id: "marked", label: "marked", num: true, dir: -1, sort: t => t.marked ? t.reviewed : null, title: "Hand-marked on the Mark page (how far through it's reviewed)",
+    cell: t => `<td class="n">${t.marked ? `<span class="pill ${t.reviewed >= 0.99 ? "done" : "marked"}">${Math.round(t.reviewed * 100)}%</span>` : "–"}</td>` },
+  { id: "keywords", label: "comment keywords", title: "Keywords to write (yellow = new, struck out = removed); hover for what the comment has now",
+    cell: t => {
+      if (t.missing) return `<td></td>`;
+      const cur = t.keywords || [];
+      if (!t.proposed) return `<td class="kw" title="now: ${esc(cur.join(" ") || "none")}">${cur.length ? `<span class="same">${esc(cur.join(" "))}</span>` : `<span class="hint">${t.certainty_pending ? "…" : "–"}</span>`}</td>`;
+      const parts = t.proposed.map(w => `<span class="${cur.includes(w) ? "same" : "new"}">${esc(w)}</span>`)
+        .concat(cur.filter(w => !t.proposed.includes(w)).map(w => `<span class="gone">${esc(w)}</span>`));
+      return `<td class="kw" title="now: ${esc(cur.join(" ") || "none")}">${parts.join(" ")}</td>`; } },
+  { id: "write", label: "",
+    cell: t => {
+      if (S.busy.has(t.key)) return `<td class="hint">writing…</td>`;
+      if (S.errors[t.key]) return `<td><button class="small" data-write="${esc(t.key)}" title="${esc(S.errors[t.key])}">Retry</button> <span class="err" title="${esc(S.errors[t.key])}">✕</span></td>`;
+      if (t.missing || !t.writable) return `<td></td>`;
+      return needsWrite(t) ? `<td><button class="small" data-write="${esc(t.key)}">Write</button></td>` : `<td class="state ok" title="The file matches">✓</td>`;
+    } },
+  { id: "mark", label: "", cell: t => `<td><a href="/mark?key=${t.key}${t.weak_at != null ? `&t=${t.weak_at}` : ""}">Mark →</a></td>` },
+];
+
+let sortBy = store.get("tagSort", { col: "count", dir: 1 });
+if (!COLUMNS.some(c => c.id === sortBy.col && c.sort)) sortBy = { col: "count", dir: 1 };
+$("show").value = store.get("tagShow", "todo");
+$("kw").checked = store.get("tagKw", true);
+
+function visible() {
+  const f = $("filter").value.trim().toLowerCase(), show = $("show").value;
+  const col = COLUMNS.find(c => c.id === sortBy.col), dir = sortBy.dir;
+  const keyOf = new Map(S.rows.map(t => [t, col.sort(t)]));
+  return S.rows.filter(t => {
+    if (f && ![t.title, t.artist, t.name, ...(t.genres || [])].join(" ").toLowerCase().includes(f)) return false;
+    if (S.busy.has(t.key) || S.errors[t.key] || S.stick.has(t.key)) return true;  // rows just edited stay put
+    return show === "all" || (show === "todo" && needsWrite(t)) || (show === "bpm" && bpmDiffers(t)) ||
+           (show === "auto" && bpmUnconfirmed(t)) || (show === "unsure" && unsure(t));
+  }).sort((a, b) => {
+    const x = keyOf.get(a), y = keyOf.get(b);
+    if (x == null || y == null) return (x == null) - (y == null) || a.name.localeCompare(b.name);
+    return (x < y ? -1 : x > y ? 1 : 0) * dir || a.name.localeCompare(b.name);
+  });
+}
+
+function render() {
+  const list = visible();
+  const keys = new Set(list.map(t => t.key));
+  for (const k of [...S.sel]) if (!keys.has(k)) S.sel.delete(k);
+  const pending = S.rows.filter(t => t.certainty_pending).length;
+  const todo = S.rows.filter(needsWrite).length;
+  $("hint").textContent = [pending && `Scoring tracks: ${pending} of ${S.rows.length} to go…`,
+    S.status && !S.status.tempo_model && S.status.bpm_mode === "auto" && "No BPM convention trained yet (beattagger train), so the estimate is the analysis tempo: use ½ / ×2 to match your tags."
+  ].filter(Boolean).join(" ");
+  $("count").textContent = S.rows.length ? `${list.length} listed · ${todo} to write · ${S.rows.length} analysed` : "";
+  $("write-sel").disabled = !S.sel.size || S.busy.size > 0;
+  $("write-sel").textContent = S.sel.size ? `Write selected (${S.sel.size})` : "Write selected";
+  if (!list.length) {
+    $("list").innerHTML = `<div class="empty">${S.rows.length ? "Nothing to show with this filter." : "Nothing analysed yet."}</div>`;
+    return;
+  }
+  const head = COLUMNS.map(c => c.head ? `<th>${c.head()}</th>` :
+    `<th class="${c.sort ? "sortable" : ""}${c.num ? " n" : ""}${c.id === sortBy.col ? " sorted" : ""}" ${c.sort ? `data-sort="${c.id}"` : ""} title="${esc(c.title || "")}">` +
+    `${esc(c.label)}${c.id === sortBy.col ? `<span class="arrow">${sortBy.dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`).join("");
+  const scroll = $("list").scrollTop;
+  const focus = document.activeElement?.dataset?.bpm;
+  $("list").innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>` +
+    list.map(t => `<tr data-key="${esc(t.key)}"${S.sel.has(t.key) ? ` class="sel"` : ""}>${COLUMNS.map(c => c.cell(t)).join("")}</tr>`).join("") +
+    `</tbody></table>`;
+  $("list").scrollTop = scroll;
+  if (focus) $("list").querySelector(`[data-bpm="${CSS.escape(focus)}"]`)?.focus();
+  const selectable = list.filter(t => !t.missing && t.writable).map(t => t.key);
+  const all = $("selall");
+  all.checked = selectable.length > 0 && selectable.every(k => S.sel.has(k));
+  all.onchange = () => { for (const k of selectable) all.checked ? S.sel.add(k) : S.sel.delete(k); render(); };
+}
+
+// one delegated handler for the table
+$("list").addEventListener("click", ev => {
+  const b = ev.target.closest("button, th[data-sort]");
+  if (!b) return;
+  const d = b.dataset;
+  if (d.sort) {
+    const c = COLUMNS.find(c => c.id === d.sort);
+    sortBy = sortBy.col === c.id ? { col: c.id, dir: -sortBy.dir } : { col: c.id, dir: c.dir || 1 };
+    store.set("tagSort", sortBy); return render();
+  }
+  const t = S.rows.find(r => r.key === (d.half || d.double || d.reset || d.write));
+  if (!t) return;
+  if (d.half || d.double) setBpm(t, chosen(t) * (d.half ? 0.5 : 2));
+  else if (d.reset) { delete S.bpm[t.key]; saveBpm(); render(); }
+  else if (d.write) writeRows([t]);
+});
+$("list").addEventListener("change", ev => {
+  const el = ev.target;
+  if (el.dataset.sel) { el.checked ? S.sel.add(el.dataset.sel) : S.sel.delete(el.dataset.sel); render(); }
+  if (el.dataset.bpm) { const t = S.rows.find(r => r.key === el.dataset.bpm); const v = parseFloat(el.value); if (t && v > 0) setBpm(t, v); }
+});
+$("list").addEventListener("keydown", ev => {
+  if (ev.key === "Enter" && ev.target.dataset.bpm) {  // Enter in the BPM box writes the row
+    const t = S.rows.find(r => r.key === ev.target.dataset.bpm), v = parseFloat(ev.target.value);
+    if (t && v > 0) { setBpm(t, v); writeRows([t]); }
+  }
+});
+
+function setBpm(t, v) {
+  v = Math.round(v * 10) / 10;
+  S.stick.add(t.key);
+  if (t.est_bpm != null && Math.abs(v - t.est_bpm) < 0.05) delete S.bpm[t.key]; else S.bpm[t.key] = v;
+  saveBpm(); render();
+}
+
+async function writeRows(rows) {
+  rows = rows.filter(t => !S.busy.has(t.key));
+  for (const t of rows) { S.busy.add(t.key); S.stick.add(t.key); delete S.errors[t.key]; }
+  render();
+  for (const t of rows) {
+    try {
+      const fresh = await api("/api/tag", writeBody(t));
+      const i = S.rows.findIndex(r => r.key === t.key);
+      if (i >= 0) S.rows[i] = fresh;
+      delete S.bpm[t.key]; saveBpm();
+      S.sel.delete(t.key);
+    } catch (e) { S.errors[t.key] = e.message; }
+    S.busy.delete(t.key);
+    render();
+  }
+}
+$("write-sel").onclick = () => {
+  const rows = S.rows.filter(t => S.sel.has(t.key) && (needsWrite(t) || S.bpm[t.key] != null));
+  if (!rows.length) return alert("The selected files already match.");
+  if (rows.length > 5 && !confirm(`Write tags to ${rows.length} files?`)) return;
+  writeRows(rows);
+};
+
+$("filter").oninput = () => { S.stick.clear(); render(); };
+$("show").onchange = () => { S.stick.clear(); store.set("tagShow", $("show").value); render(); };
+$("kw").onchange = () => { store.set("tagKw", $("kw").checked); render(); };
+
+// ------------------------------------------------------------------------------------------- load
+let timer;
+async function load() {
+  clearTimeout(timer);
+  try { S.rows = await api("/api/tags"); }
+  catch (e) { $("list").innerHTML = `<div class="empty err">${esc(e.message)}</div>`; return; }
+  if (!S.busy.size && !document.activeElement?.dataset?.bpm) render();  // don't wipe a BPM being typed
+  // certainty (and with it the grid tempo and keywords) is computed in the background: poll until it's there
+  if (S.rows.some(t => t.certainty_pending)) timer = setTimeout(load, 3000);
+}
+(async () => {
+  try {
+    S.status = await api("/api/status");
+    $("chips").innerHTML = `<span class="chip">BPM convention: ${esc(S.status.bpm_mode)}${S.status.tempo_model ? "" : " (untrained)"}</span> ` +
+      `<span class="chip">beats: ${esc(S.status.beat_model)}</span>`;
+  } catch (e) {}
+  load();
+})();
+</script>
+</body>
+</html>

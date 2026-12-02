@@ -11,6 +11,9 @@ Two scores, each "the fraction of the track the model is sure about" (0..1):
 
 `weak_at` is the time of the least certain spot, for jumping straight to it on the Mark page.
 
+It also keeps what the Tag page needs without re-running the phrasing: `shifts` (how many 8-count resets) and
+`grid_bpm` (the tempo of the beat grid).
+
 The same cache also carries measures of the track itself (not of the models), shown as extra columns:
 
   tempo_change  the largest sustained tempo change, as local tempo / main tempo - 1 (+1.0 = twice as fast,
@@ -34,7 +37,7 @@ import numpy as np
 
 from . import config
 
-VERSION = 4
+VERSION = 5
 BEAT_ACT = 0.5
 WINDOW = 32
 MARGIN = 4.0
@@ -49,9 +52,10 @@ BEAT_SURE = 0.95
 TEMPO_CHANGE = 0.25
 
 
-def keywords(phrasing, cert: dict) -> list[str]:
-    """Comment keywords for smart playlists. A score that couldn't be computed gets no keyword."""
-    out = ["phr-steady" if not phrasing.shifts else "phr-shifts"]
+def keywords(cert: dict) -> list[str]:
+    """Comment keywords for smart playlists, from compute()'s result. A score that couldn't be computed gets no
+    keyword."""
+    out = [] if cert.get("shifts") is None else ["phr-steady" if not cert["shifts"] else "phr-shifts"]
     if cert.get("count") is not None:
         out.append("cnt-sure" if cert["count"] >= COUNT_SURE else "cnt-unsure")
     if cert.get("beat") is not None:
@@ -101,7 +105,8 @@ def compute(track, params) -> dict:
 
     ph = analyse_phrasing(track, params)
     beats = ph.bars.beat_times
-    out: dict = {"beat": None, "count": None, "weak_at": None, "beat_weak_at": None}
+    out: dict = {"beat": None, "count": None, "weak_at": None, "beat_weak_at": None, "shifts": len(ph.shifts),
+                 "grid_bpm": round(float(ph.grid.bpm), 2) if ph.grid and np.isfinite(ph.grid.bpm) else None}
     if len(beats) < 8:
         return out
     out |= tempo_change(beats)

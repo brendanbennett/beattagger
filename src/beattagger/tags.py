@@ -98,12 +98,13 @@ def read(path: Path) -> TagInfo:
 
 
 def write(path: Path, *, bpm: float | None = None, genres: list[str] | None = None,
-          phrasing: str | None = None, keywords: list[str] | None = None) -> None:
-    """Write any of bpm / genres / phrasing / comment keywords. BPM writes also add the 'bpm-auto' comment marker.
+          phrasing: str | None = None, keywords: list[str] | None = None, auto: bool = True) -> None:
+    """Write any of bpm / genres / phrasing / comment keywords. BPM writes also add the 'bpm-auto' comment marker,
+    unless `auto` is False (a BPM someone chose): then the marker is removed, so `tag` won't overwrite it later.
     `keywords` replaces whichever KEYWORDS the comment already has."""
     suffix = path.suffix.lower()
-    add = ([AUTO_MARK] if bpm is not None else []) + (keywords or [])
-    remove = KEYWORDS if keywords is not None else ()
+    add = ([AUTO_MARK] if bpm is not None and auto else []) + (keywords or [])
+    remove = set(KEYWORDS if keywords is not None else ()) | ({AUTO_MARK} if bpm is not None and not auto else set())
     edit = add or remove
     if suffix == ".mp3":
         audio = mutagen.File(path)

@@ -40,7 +40,7 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
 | `scan PATHS` | table over many cached tracks. `--shifts` lists only tracks with shifts or odd bars. |
 | `train PATHS` | learn from existing tags: genre classifier (multi-label, cross-validated by artist) and your BPM convention (your tags are half-time). Uses only already-analysed tracks unless `--analyse` is given. |
 | `tag PATHS` | write BPM (only missing or `bpm-auto` ones unless `--force-bpm`), `--genre` (only empty unless `--force-genre`), `--phrasing` (a `PHRASING` tag plus comment keywords, below). `-n` is a dry run. |
-| `serve` | the web app (Analyse + Mark pages, GPU job queue). `--watch` also runs the watcher; this is the Docker default. `--library DIR` sets the folders it can browse (default `$BEATTAGGER_LIBRARY`). |
+| `serve` | the web app (Analyse, Tag and Mark pages, GPU job queue). `--watch` also runs the watcher; this is the Docker default. `--library DIR` sets the folders it can browse (default `$BEATTAGGER_LIBRARY`). |
 | `watch` | the watcher alone: FLAC -> Opus, analyse, tag BPM, move to the output dir. |
 | `info` | where things live and what's trained. |
 
@@ -60,6 +60,10 @@ Then open <http://localhost:8765>:
   queue them. Each file shows whether it's new, analysed or marked, with a link to mark it. Jobs run one at a
   time on the GPU, with progress, a log and a cancel button. Download batches from the watcher join the same
   queue. The Model panel runs `features --labelled`, `train-phrase`, `eval`, and so on.
+* **Tag** (`/tag`): each analysed file's BPM tag next to the estimate, its genre, beat / 8-count certainty, regularity
+  and whether it's marked. Halve or double (or type) the BPM and write it with the comment keywords (below), one
+  row or a selection at a time. A BPM written here drops the `bpm-auto` marker, so `tag` and the watcher leave it alone.
+  Needs the library mounted writable (the default; `LIBRARY_READONLY=true` makes it read-only).
 * **Mark** (`/mark`): the beat-marking page (see `mark` above).
 
 GUI jobs run the CLI commands listed above, so anything you can queue there also works from a shell:

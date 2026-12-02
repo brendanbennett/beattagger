@@ -1,6 +1,7 @@
 """The web app (`beattagger serve`, and `beattagger mark` on the host).
 
     /          Analyse: browse the library, queue analysis / features / training, watch jobs.
+    /tag       Tag: check each file's BPM / genre tags against the estimate, and write BPM + comment keywords.
     /mark      Mark: hand-mark beats and 8-counts on an analysed track.
 
 All GPU work goes through one job queue (jobs.py), so the GUI and the download watcher never use the GPU at the
@@ -88,6 +89,88 @@ def _track_list(store: Store, cache: certainty.Cache | None = None) -> list[dict
                     "beatthis": "bt_beats" in t.meta,
                     "features_ok": t.meta.get("features_version", 1) >= FEATURES_VERSION})
     return sorted(out, key=lambda x: x["name"].lower())
+
+
+# ---------------------------------------------------------------------------------------------- tag page data
+_file_tags: dict[str, tuple[float, object]] = {}
+
+
+def _read_tags(path: Path):
+    """tags.read, cached on the file's mtime (reading ~900 files takes seconds)."""
+    from . import tags
+    mt = path.stat().st_mtime
+    hit = _file_tags.get(str(path))
+    if hit and hit[0] == mt:
+        return hit[1]
+    info = tags.read(path)
+    _file_tags[str(path)] = (mt, info)
+    return info
+
+
+def _tag_row(store: Store, t, c: dict | None) -> dict:
+    """One track for the Tag page: what its file says now, and what `tag --phrasing` would write.
+    `c`: its certainty-cache entry (None while still being computed)."""
+    from .learn import tag_bpm
+    ann = store.get_labels(t.key).get("annotation") or {}
+    row = {"key": t.key, "name": t.name, "marked": bool(ann),
+           "reviewed": round(min(1.0, float(ann.get("reviewed_until") or 0) / max(t.duration, 1)), 2) if ann else 0,
+           "analysed_bpm": round(t.bpm, 1)}
+    if c is None:
+        row["certainty_pending"] = True
+    elif "error" in c:
+        row["certainty_error"] = c["error"]
+    else:
+        row |= {k: c.get(k) for k in ("beat", "count", "tempo_change", "change_at", "weak_at", "shifts", "grid_bpm")}
+        row["proposed"] = certainty.keywords(c)
+    path = t.local_path()
+    if path is None:
+        row["missing"] = True
+        return row
+    ti = _read_tags(path)
+    row |= {"path": str(path), "file": path.name, "title": ti.title, "artist": ti.artist, "genres": ti.genres,
+            "tag_bpm": ti.bpm, "bpm_auto": ti.bpm_is_auto, "keywords": ti.keywords,
+            "writable": os.access(path, os.W_OK)}
+    grid = row.get("grid_bpm")
+    if grid is not None or (config.BPM_MODE not in ("beat", "half") and not (store.models_dir / "tempo.json").exists()):
+        try:
+            row["est_bpm"] = round(tag_bpm(t, store, config.BPM_MODE, ti.genres, grid=grid), 1)
+        except Exception:
+            pass
+    return row
+
+
+def _tag_list(store: Store, cache: certainty.Cache) -> list[dict]:
+    return sorted((_tag_row(store, t, cache.get(store, t.key)) for t in store.all_tracks()),
+                  key=lambda r: r["name"].lower())
+
+
+def _write_tags(store: Store, app, body: dict) -> dict:
+    """Write one file's BPM (a chosen value, so without the bpm-auto marker) and/or comment keywords."""
+    from . import tags
+    t = store.load_key(body["key"])
+    if t is None:
+        raise KeyError(body["key"])
+    path = t.local_path()
+    if path is None:
+        raise ValueError("the audio file isn't on this machine")
+    if not os.access(path, os.W_OK):
+        raise PermissionError(f"{path} is read-only here")
+    bpm = body.get("bpm")
+    bpm = float(bpm) if bpm is not None else None
+    if bpm is not None and not 20 <= bpm <= 400:
+        raise ValueError(f"BPM {bpm} is out of range")
+    kw = None
+    if body.get("keywords"):
+        c = app.certainty.get(store, t.key) or certainty.compute(t, app.params)
+        if "error" in c:
+            raise ValueError(f"no certainty for this track: {c['error']}")
+        kw = certainty.keywords(c)
+    if bpm is None and kw is None:
+        raise ValueError("nothing to write")
+    with _lock:
+        tags.write(path, bpm=bpm, keywords=kw, auto=False)
+        store.remember_path(t, path)
+    return _tag_row(store, t, app.certainty.get(store, t.key))
 
 
 # ---------------------------------------------------------------------------------------------- library
@@ -301,6 +384,10 @@ def make_handler(app: App):
                     self._page("analyse.html")
                 elif u.path == "/mark":
                     self._page("mark.html")
+                elif u.path == "/tag":
+                    self._page("tag.html")
+                elif u.path == "/api/tags":
+                    self._json(_tag_list(store, app.certainty))
                 elif u.path == "/tracks":
                     self._json(_track_list(store, app.certainty if "certainty" in q else None))
                 elif u.path == "/data":
@@ -310,6 +397,8 @@ def make_handler(app: App):
                 elif u.path == "/api/status":
                     self._json({"can_analyse": app.can_analyse, "watching": app.watching,
                                 "roots": [str(r) for r in app.lib.roots], "beat_model": config.BEAT_MODEL,
+                                "bpm_mode": config.BPM_MODE,
+                                "tempo_model": (store.models_dir / "tempo.json").exists(),
                                 "phrase_net": (store.models_dir / "phrase_net.npz").exists(),
                                 "home": str(app.home)})
                 elif u.path == "/api/browse":
@@ -354,6 +443,8 @@ def make_handler(app: App):
             try:
                 if u.path == "/save":
                     return self._save(q)
+                if u.path == "/api/tag":
+                    return self._json(_write_tags(Store(app.home), app, self._body()))
                 if u.path == "/api/jobs":
                     if not app.can_analyse:
                         return self._json({"error": "analysis needs the GPU stack: use the Docker service"}, 400)
@@ -366,6 +457,8 @@ def make_handler(app: App):
                     ok = app.jobs.cancel(int(u.path.split("/")[3]))
                     return self._json({"ok": ok})
                 self._json({"error": "not found"}, 404)
+            except KeyError as e:
+                self._json({"error": f"unknown track {e}"}, 404)
             except (ValueError, PermissionError) as e:
                 self._json({"error": str(e)}, 400)
             except Exception as e:

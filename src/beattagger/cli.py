@@ -857,7 +857,7 @@ def tag_files(store: Store, files: list[Path], *, bpm=True, force_bpm=False, gen
             ph = analyse_phrasing(t, params)
             if ph.summary() != ti.phrasing:
                 changes["phrasing"] = ph.summary()
-            kw = certainty.keywords(ph, certainty.compute(t, params))
+            kw = certainty.keywords(certainty.compute(t, params))
             if kw != ti.keywords:
                 changes["keywords"] = kw
         if not changes:

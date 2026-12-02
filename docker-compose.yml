@@ -27,11 +27,12 @@ services:
       - type: bind
         source: ${BEATTAGGER_HOME}
         target: /data/beattagger
-      # Your library, read-only, for `docker compose run --rm beattagger beattagger analyze /music/...`
+      # Your library, for `docker compose run --rm beattagger beattagger analyze /music/...`. Writable so the Tag
+      # page can write BPM / comment tags; set LIBRARY_READONLY=true to keep it read-only (the Tag page then only shows).
       - type: bind
         source: ${LIBRARY_DIR}
         target: /music
-        read_only: true
+        read_only: ${LIBRARY_READONLY:-false}
       # Downloaded model weights (allin1, demucs, Beat This!) so they survive rebuilds.
       - models:/models
     environment:

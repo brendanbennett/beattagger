@@ -198,16 +198,17 @@ def train_tempo(items: list[tuple[Track, TagInfo]], out: Path, min_count: int = 
     return model
 
 
-def tag_bpm(track: Track, store: Store, mode: str, genres: list[str] | None = None) -> float:
-    """BPM to write, following the configured convention."""
-    bpm = grid_bpm(track)
+def tag_bpm(track: Track, store: Store, mode: str, genres: list[str] | None = None,
+            grid: float | None = None) -> float:
+    """BPM to write, following the configured convention. `grid`: the grid tempo if already known."""
+    f = store.models_dir / "tempo.json"
+    if mode not in ("beat", "half") and not f.exists():  # not trained yet: keep the old behaviour (allin1's own estimate)
+        return track.bpm
+    bpm = grid if grid is not None else grid_bpm(track)  # the grid takes ~30 ms: only when needed
     if mode == "beat":
         return bpm
     if mode == "half":
         return fold_bpm(bpm, 55.0) if bpm >= 110 else bpm
-    f = store.models_dir / "tempo.json"
-    if not f.exists():  # not trained yet: keep the old behaviour (allin1's own estimate)
-        return track.bpm
     m = json.loads(f.read_text())
     lo = m["lo"]
     for g in reversed(genres or []):  # most specific genre last in "Latin; Salsa; Mambo"
