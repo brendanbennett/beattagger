@@ -602,13 +602,16 @@ def train_phrase(cv: bool = typer.Option(True, help="Leave-one-track-out cross-v
         # The decoder's jump cost doesn't change the network, so pick it on the held-out predictions.
         sweep = Table("jump cost", *[f"{m} {k}" for m in models for k in ("score", "count", "shifts R", "shifts P")],
                       box=None, header_style="bold")
+        # Chosen on the selected beat model's grid only (the others are just shown). A 2026-12-02 sweep on 80
+        # tracks peaked at 90-300 on the salsa grid, so the range goes well past the old maximum of 30.
         best = (-1.0, None)
-        for j in (4, 6, 8, 10, 12, 16, 20, 30):
+        for j in (8, 16, 30, 45, 60, 90, 130, 200, 300, 500):
             rs = [score(*by_key[k], held[k], methods=("net",), jump=j) for k in keys]
             cells, tot = [], 0.0
             for m in models:
                 s_, parts = _score([r[m, "net"] for r in rs], [r[m, "net"] for r in rs])
-                tot += s_ / len(models)
+                if m == config.BEAT_MODEL or config.BEAT_MODEL not in models:
+                    tot += s_
                 cells += [f"{s_:.3f}", f"{parts['count_acc']:.3f}", f"{parts['shift_recall']:.2f}",
                           f"{parts['shift_precision']:.2f} ({parts['shifts_pred']})"]
             sweep.add_row(str(j), *cells)
@@ -807,7 +810,8 @@ def tag(paths: List[Path] = PathsArg,
         force_bpm: bool = typer.Option(False, help="Overwrite BPMs you set by hand (not marked bpm-auto)."),
         genre: bool = typer.Option(False, "--genre", help="Write genre from the trained model."),
         force_genre: bool = typer.Option(False, help="Overwrite existing genre tags."),
-        phrasing: bool = typer.Option(False, "--phrasing", help="Write a PHRASING tag (steady / shift times)."),
+        phrasing: bool = typer.Option(False, "--phrasing", help="Write a PHRASING tag (steady / shift times) and comment keywords "
+                                    "(phr-/cnt-/beat-/tempo-...) for smart playlists."),
         dry_run: bool = typer.Option(False, "--dry-run", "-n", help="Show what would change, write nothing."),
         analyse_missing: bool = typer.Option(True, "--analyse/--no-analyse")):
     """Write tags (BPM by default; genre and phrasing on request)."""
@@ -849,13 +853,17 @@ def tag_files(store: Store, files: list[Path], *, bpm=True, force_bpm=False, gen
             if ti.bpm is None or round(b) != round(ti.bpm):
                 changes["bpm"] = b
         if phrasing:
-            s = analyse_phrasing(t, params).summary()
-            if s != ti.phrasing:
-                changes["phrasing"] = s
+            from . import certainty
+            ph = analyse_phrasing(t, params)
+            if ph.summary() != ti.phrasing:
+                changes["phrasing"] = ph.summary()
+            kw = certainty.keywords(ph, certainty.compute(t, params))
+            if kw != ti.keywords:
+                changes["keywords"] = kw
         if not changes:
             log(f"  [dim]=[/] {f.name}")
             continue
-        desc = ", ".join(f"{k}: {('; '.join(v) if isinstance(v, list) else round(v) if isinstance(v, float) else v)}"
+        desc = ", ".join(f"{k}: {(' '.join(v) if k == 'keywords' else '; '.join(v) if isinstance(v, list) else round(v) if isinstance(v, float) else v)}"
                          for k, v in changes.items())
         log(f"  {'[cyan]would write[/]' if dry_run else '[green]wrote[/]'} {f.name}: {desc}")
         if not dry_run:
@@ -875,7 +883,7 @@ def watch(
     output_dir: Path = typer.Option(Path("/data/tagged"), envvar="OUTPUT_DIR"),
     uncompressed_dir: Path = typer.Option(Path("/data/uncompressed"), envvar="UNCOMPRESSED_DIR"),
     genre: bool = typer.Option(False, "--genre", envvar="TAG_GENRE", help="Also tag genre (needs a trained model)."),
-    phrasing: bool = typer.Option(False, "--phrasing", envvar="TAG_PHRASING", help="Also write PHRASING tags."),
+    phrasing: bool = typer.Option(False, "--phrasing", envvar="TAG_PHRASING", help="Also write PHRASING tags and comment keywords."),
 ):
     """Service mode: analyse + tag new downloads and move them to the output dir."""
     from .watch import run

@@ -43,8 +43,9 @@ services:
       - BEATTAGGER_BPM_MODE=${BPM_MODE:-auto}   # beat | half | auto (learned by `beattagger train`)
       - BEATTAGGER_BEAT_MODEL=${BEAT_MODEL:-salsa}   # salsa | beatthis | allin1: which model drives the beat grid
       - TAG_GENRE=${TAG_GENRE:-false}           # tag genre on new downloads (needs `beattagger train`)
-      - TAG_PHRASING=${TAG_PHRASING:-false}     # write a PHRASING tag on new downloads
+      - TAG_PHRASING=${TAG_PHRASING:-false}     # write a PHRASING tag + comment keywords (phr-/cnt-/beat-/tempo-) on new downloads
       - BEATTAGGER_LIBRARY=/music:/data/tagged   # folders the Analyse page can browse
+      - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-0}     # 1: use cached allin1/demucs weights, never contact the HF Hub
     deploy:
       resources:
         reservations:

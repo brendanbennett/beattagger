@@ -49,8 +49,10 @@ class PhraseParams:
     long_bar_cost: float = 18.0      # meter tracker: penalty for a 5- or 6-beat bar
     pattern_window: int = 8          # bars each side used to build the local "1" and "5" templates
     iterations: int = 3
-    beat_source: str = "retrack"     # "retrack" (consistent tempo octave) or "allin1" (raw)
-    max_bpm: float = 260.0           # fastest quarter-note tempo the re-tracker will choose
+    beat_source: str = "auto"        # "retrack" (one consistent tempo octave), "allin1"/"raw" (the beat model's own
+                                     # beats), or "auto": raw for the fine-tuned salsa model (it follows tempo changes
+                                     # and fast tempos that the re-tracker's single octave can't), retrack otherwise
+    max_bpm: float = 320.0           # fastest quarter-note tempo the re-tracker will choose
     octave_ratio: float = 0.5        # how well a double tempo must be supported to be preferred
     floor_bpm: float = 125.0         # keep doubling the re-tracked tempo while it is slower than this
     onset_weight: float = 1.0        # on-beat drum onsets vs. beat activation in the re-tracker
@@ -403,9 +405,12 @@ def beat_grid(track: Track, p: PhraseParams | None = None) -> BeatGrid:
     mb = track.model_beats
     a_bpm = 60 / np.median(np.diff(mb)) if len(mb) > 1 else None
     factor = (lab_bpm / a_bpm) if (lab_bpm and a_bpm) else None
+    source = p.beat_source
+    if source == "auto":  # a bpm label needs the re-tracker to force the octave
+        source = "raw" if config.BEAT_MODEL == "salsa" and not factor else "retrack"
     return track_beats(track.arrays, mb, act_beat=track.act("beat"), max_bpm=p.max_bpm,
                        octave_ratio=p.octave_ratio, floor_bpm=p.floor_bpm, onset_weight=p.onset_weight, tempo_factor=factor,
-                       source=p.beat_source)
+                       source=source)
 
 
 def _offset_bars(bars: Bars, k: int) -> Bars:

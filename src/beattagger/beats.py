@@ -55,7 +55,7 @@ def _peak_near(ac: np.ndarray, lag: float, tol: float = 0.08) -> tuple[float, fl
     return float(i), float(ac[i])
 
 
-def choose_period(act_beat: np.ndarray, *, max_bpm: float = 260.0, min_bpm: float = 50.0,
+def choose_period(act_beat: np.ndarray, *, max_bpm: float = 320.0, min_bpm: float = 50.0,
                   octave_ratio: float = 0.5, floor_bpm: float = 0.0) -> tuple[float, dict]:
     """Global beat period (frames). Starts from the strongest periodicity, then moves to the double tempo
     as long as that is still supported by at least `octave_ratio` of the slower one's autocorrelation,
@@ -170,7 +170,7 @@ def pulse_envelope(onsets: np.ndarray, row_weights: dict | None = None) -> np.nd
 
 
 def track_beats(arrays: dict, model_beats: np.ndarray, *, act_beat: np.ndarray | None = None,
-                max_bpm: float = 260.0, octave_ratio: float = 0.5, floor_bpm: float = 0.0,
+                max_bpm: float = 320.0, octave_ratio: float = 0.5, floor_bpm: float = 0.0,
                 onset_weight: float = 0.5, tempo_factor: float | None = None,
                 source: str = "retrack", row_weights: dict | None = None) -> BeatGrid:
     """`model_beats` / `act_beat`: the beat model's own beats and activation (allin1's by default).

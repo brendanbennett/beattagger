@@ -11,6 +11,15 @@ Two scores, each "the fraction of the track the model is sure about" (0..1):
 
 `weak_at` is the time of the least certain spot, for jumping straight to it on the Mark page.
 
+The same cache also carries measures of the track itself (not of the models), shown as extra columns:
+
+  tempo_change  the largest sustained tempo change, as local tempo / main tempo - 1 (+1.0 = twice as fast,
+                -0.5 = half), with change_at its time. Local tempo is the typical beat interval over CHANGE_WINDOW
+                seconds, so it has to hold for over half that window to count: an odd bar (a 9/8, a stop) doesn't,
+                while a section where the grid doubles or halves its beats, a faster ending, or a cha-cha into salsa
+                does. Pauses (no beat for GAP s) and the first/last half-window are skipped. Steady tracks stay
+                within ~5%; live drift and loose intros reach ~10-15%; grid errors and real time changes are 25%+.
+
 Computing one track takes ~0.4 s, so results are cached in BEATTAGGER_HOME/certainty.json, keyed on the
 modification times of everything they depend on (analysis, labels, models, beat model, params).
 """
@@ -25,10 +34,64 @@ import numpy as np
 
 from . import config
 
-VERSION = 1
+VERSION = 4
 BEAT_ACT = 0.5
 WINDOW = 32
 MARGIN = 4.0
+CHANGE_WINDOW = 10.0
+GAP = 2.0
+
+# Cut-offs for the comment keywords (tags.KEYWORDS), from the 31 marked tracks: every track with real 8-count
+# errors scored count < 0.90; only a grid with a real beat error scored beat < 0.95; tempo changes of 25%+ are
+# doubled/halved grid sections or real time changes, below that it's drift and loose intros.
+COUNT_SURE = 0.90
+BEAT_SURE = 0.95
+TEMPO_CHANGE = 0.25
+
+
+def keywords(phrasing, cert: dict) -> list[str]:
+    """Comment keywords for smart playlists. A score that couldn't be computed gets no keyword."""
+    out = ["phr-steady" if not phrasing.shifts else "phr-shifts"]
+    if cert.get("count") is not None:
+        out.append("cnt-sure" if cert["count"] >= COUNT_SURE else "cnt-unsure")
+    if cert.get("beat") is not None:
+        out.append("beat-sure" if cert["beat"] >= BEAT_SURE else "beat-unsure")
+    if cert.get("tempo_change") is not None:
+        out.append("tempo-change" if abs(cert["tempo_change"]) >= TEMPO_CHANGE else "tempo-steady")
+    return out
+
+
+def _typical(ibi: np.ndarray) -> float:
+    """Mean beat interval, ignoring intervals more than 25% off the median (extra or missing beats).
+    Beat times are 20 ms frames, so the mean is needed for precision; the median alone jumps a frame at a time."""
+    m = float(np.median(ibi))
+    ok = np.abs(ibi / m - 1) < 0.25
+    return float(ibi[ok].mean()) if ok.any() else m
+
+
+def tempo_change(beats: np.ndarray) -> dict:
+    out: dict = {"tempo_change": None, "change_at": None}
+    ibi = np.diff(beats)
+    if len(ibi) < 8:
+        return out
+    mid = (beats[1:] + beats[:-1]) / 2
+    main = _typical(ibi)
+    played = ibi <= GAP
+    h = CHANGE_WINDOW / 2
+    lo, hi = np.searchsorted(mid, mid - h), np.searchsorted(mid, mid + h)
+    best, at = 0.0, None
+    for j, (a, b) in enumerate(zip(lo, hi)):
+        if mid[j] - h < beats[0] or mid[j] + h > beats[-1]:
+            continue
+        x = ibi[a:b][played[a:b]]
+        if len(x) < 6:
+            continue
+        r = np.log(main / _typical(x))
+        if abs(r) > abs(best):
+            best, at = r, float(mid[j])
+    out["tempo_change"] = round(float(np.expm1(best)), 4)
+    out["change_at"] = None if at is None else round(at, 2)
+    return out
 
 
 def compute(track, params) -> dict:
@@ -41,6 +104,7 @@ def compute(track, params) -> dict:
     out: dict = {"beat": None, "count": None, "weak_at": None, "beat_weak_at": None}
     if len(beats) < 8:
         return out
+    out |= tempo_change(beats)
     act = track.act("beat")
     if act is not None:
         p = beat_downbeat_prob(beats, act)

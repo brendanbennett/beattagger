@@ -8,12 +8,15 @@
   :root {
     --bg: #14161a; --panel: #1c1f25; --line: #2c313a; --text: #e6e8eb; --dim: #8a919c;
     --accent: #a78bfa; --ok: #22c55e; --warn: #f5c542; --bad: #ef4444; --info: #4fb3e8;
+    --side-w: 400px; color-scheme: dark;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, sans-serif; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, sans-serif;
+         display: flex; flex-direction: column; overflow: hidden; }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 12px;
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 12px; flex: none;
            background: var(--panel); border-bottom: 1px solid var(--line); }
   header .brand { font-weight: 700; font-size: 14px; }
   nav a { padding: 4px 10px; border-radius: 5px; color: var(--dim); }
@@ -30,16 +33,50 @@
   button.primary { background: #4c3f8f; border-color: #6d5bd0; }
   button.small { padding: 1px 7px; font-size: 12px; }
   label { color: var(--dim); display: inline-flex; gap: 4px; align-items: center; }
-  main { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; padding: 12px; }
-  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
-  .card + .card { margin-top: 12px; }
-  h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); }
+  .banner { background: #3a1f1f; border: 1px solid #6b2323; color: #fca5a5; border-radius: 6px; padding: 8px 10px;
+            margin: 8px 12px 0; flex: none; }
+  .hint { color: var(--dim); font-size: 12px; }
+  .err { color: var(--bad); }
+  .empty { color: var(--dim); padding: 12px 2px; }
+  h2 { font-size: 12px; margin: 0; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); font-weight: 600; }
+
+  /* ---- workbench: activity bar | side panel | resizer | main ---- */
+  .workbench { flex: 1; min-height: 0; display: flex; position: relative; }
+  .activity { flex: none; width: 46px; background: #111316; border-right: 1px solid var(--line);
+              display: flex; flex-direction: column; align-items: center; padding-top: 4px; }
+  .activity button { position: relative; width: 46px; height: 44px; border: 0; border-left: 2px solid transparent;
+                     border-radius: 0; background: none; color: var(--dim); padding: 0; display: grid; place-items: center; }
+  .activity button:hover { color: var(--text); border-color: transparent; }
+  .activity button.on { color: var(--text); border-left-color: var(--accent); }
+  .activity svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7;
+                  stroke-linecap: round; stroke-linejoin: round; }
+  .badge { position: absolute; right: 6px; bottom: 6px; min-width: 15px; height: 15px; padding: 0 4px;
+           border-radius: 8px; background: var(--info); color: #0b1620; font-size: 10px; font-weight: 700;
+           line-height: 15px; text-align: center; }
+  .badge.bad { background: var(--bad); color: #fff; }
+  aside { flex: none; width: var(--side-w); min-width: 260px; max-width: 70vw; background: var(--panel);
+          border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  aside[hidden] { display: none; }
+  .view { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 8px 10px; }
+  .view[hidden] { display: none; }
+  .view-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-height: 24px; }
+  .view-head h2 { flex: 1; }
+  .resizer { flex: none; width: 5px; margin-left: -3px; cursor: col-resize; z-index: 2; }
+  .resizer:hover, .resizer.drag { background: var(--accent); opacity: .5; }
+  aside[hidden] + .resizer { display: none; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 8px 12px 0; }
+  @media (max-width: 760px) {
+    aside { position: absolute; left: 46px; top: 0; bottom: 0; z-index: 5; width: min(var(--side-w), calc(100vw - 46px));
+            max-width: calc(100vw - 46px); box-shadow: 4px 0 16px #0008; }
+    .resizer { display: none; }
+  }
+
+  /* ---- library ---- */
   .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+  #search { flex: 1; min-width: 140px; }
   .crumbs { color: var(--dim); margin-bottom: 6px; word-break: break-all; }
   .crumbs a { color: var(--text); }
-  #search { flex: 1; min-width: 180px; }
-  .list { border-top: 1px solid var(--line); max-height: calc(100vh - 230px); overflow: auto; }
+  .list { border-top: 1px solid var(--line); flex: 1; min-height: 0; overflow: auto; }
   .row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; border-bottom: 1px solid #22262d; }
   .row:hover { background: #20242b; }
   .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -52,7 +89,9 @@
   .pill.analysed { color: var(--info); border-color: #24506a; }
   .pill.marked { color: var(--warn); border-color: #6a5a1e; }
   .pill.done { color: var(--ok); border-color: #1d5a35; }
-  .empty { color: var(--dim); padding: 12px 2px; }
+
+  /* ---- jobs / model ---- */
+  #jobs { flex: 1; min-height: 0; overflow: auto; }
   .job { border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; margin-bottom: 8px; }
   .job .top { display: flex; gap: 8px; align-items: center; }
   .job .title { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -63,18 +102,40 @@
   progress { width: 100%; height: 6px; margin-top: 5px; accent-color: var(--accent); }
   pre { background: #101215; border-radius: 5px; padding: 6px 8px; margin: 6px 0 0; max-height: 260px; overflow: auto;
         font: 11.5px/1.4 ui-monospace, monospace; color: #c7ccd4; white-space: pre-wrap; word-break: break-all; }
-  .banner { background: #3a1f1f; border: 1px solid #6b2323; color: #fca5a5; border-radius: 6px; padding: 8px 10px;
-            margin: 12px 12px 0; }
+  .group { border-top: 1px solid var(--line); padding: 8px 0; }
+  .group h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+  .group .bar button { flex: 1 1 auto; text-align: left; }
+
+  /* ---- analysed tracks table ---- */
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .tools h1 { font-size: 15px; margin: 0; }
+  .tools .count { color: var(--dim); }
+  #tfilter { width: 200px; }
+  .menu-wrap { position: relative; }
+  .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; background: var(--panel); min-width: 220px;
+          border: 1px solid var(--line); border-radius: 6px; padding: 6px; box-shadow: 0 6px 20px #0009; }
+  .menu[hidden] { display: none; }
+  .menu label { display: flex; padding: 3px 4px; color: var(--text); border-radius: 4px; }
+  .menu label:hover { background: #262a32; }
+  .menu label .hint { margin-left: auto; padding-left: 10px; }
+  .table-wrap { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
   table { width: 100%; border-collapse: collapse; }
-  td, th { padding: 3px 4px; border-bottom: 1px solid #22262d; text-align: left; }
-  th { color: var(--dim); font-weight: 500; font-size: 12px; }
-  td.n { text-align: right; font-variant-numeric: tabular-nums; }
-  #tracks-list { max-height: 60vh; overflow: auto; }
+  td, th { padding: 4px 6px; border-bottom: 1px solid #22262d; text-align: left; white-space: nowrap; }
+  th { color: var(--dim); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--bg);
+       z-index: 1; user-select: none; box-shadow: inset 0 -1px var(--line); }
+  th.sortable { cursor: pointer; }
+  th.sortable:hover { color: var(--text); }
+  th.sorted { color: var(--text); }
+  th .arrow { color: var(--accent); font-size: 10px; margin-left: 3px; }
+  th.n, td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  tbody tr:hover { background: #1b1e24; }
+  tr.done { opacity: .5; }
   .cert { font-variant-numeric: tabular-nums; }
   .cert.lo { color: var(--bad); } .cert.mid { color: var(--warn); } .cert.hi { color: var(--ok); }
-  tr.done { opacity: .5; }
-  .hint { color: var(--dim); font-size: 12px; }
-  .err { color: var(--bad); }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--dim); }
+  .dot.lo { background: var(--bad); } .dot.mid { background: var(--warn); } .dot.hi { background: var(--ok); }
+  #tracks-hint:empty { display: none; }
 </style>
 </head>
 <body>
@@ -85,12 +146,24 @@
   <span id="chips"></span>
 </header>
 <div id="banner" class="banner" hidden></div>
-<main>
-  <section>
-    <div class="card">
-      <h2>Library</h2>
+<div class="workbench">
+  <div class="activity" role="tablist" aria-label="Panels">
+    <button data-view="library" title="Library (Ctrl+B hides the panel)" aria-label="Library">
+      <svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h9A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>
+    </button>
+    <button data-view="jobs" title="Jobs" aria-label="Jobs">
+      <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 5l2 1-2 1zM3.5 11l2 1-2 1zM3.5 17l2 1-2 1z" fill="currentColor"/></svg>
+      <span class="badge" id="jobs-badge" hidden></span>
+    </button>
+    <button data-view="model" title="Model" aria-label="Model">
+      <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></svg>
+    </button>
+  </div>
+  <aside id="side">
+    <section class="view" data-view="library">
+      <div class="view-head"><h2>Library</h2></div>
       <div class="bar">
-        <input id="search" type="text" placeholder="Filter this folder, or Enter to search the whole library…">
+        <input id="search" type="text" placeholder="Filter this folder, or Enter to search all…">
       </div>
       <div class="crumbs" id="crumbs"></div>
       <div class="bar">
@@ -98,51 +171,61 @@
         <label title="Run again even if already analysed"><input type="checkbox" id="force"> re-analyse</label>
         <label title="Keep the Demucs stems (~10 MB per track) so features can be recomputed without the GPU">
           <input type="checkbox" id="keep-stems" checked> keep stems</label>
-        <span class="spacer"></span>
         <label><input type="checkbox" id="only-new"> hide analysed</label>
       </div>
       <div class="list" id="list"><div class="empty">loading…</div></div>
-    </div>
-  </section>
-  <section>
-    <div class="card">
-      <div class="bar" style="margin-bottom:4px"><h2 style="margin:0;flex:1">Jobs</h2>
-        <button id="clear" class="small">Clear finished</button></div>
+    </section>
+    <section class="view" data-view="jobs">
+      <div class="view-head"><h2>Jobs</h2><button id="clear" class="small">Clear finished</button></div>
       <div id="jobs"><div class="empty">No jobs yet.</div></div>
-    </div>
-    <div class="card">
-      <h2>Model</h2>
-      <div class="bar">
-        <button data-job="features" data-which="labelled" title="beattagger features --labelled">Refresh features of marked tracks</button>
-        <button data-job="train-phrase" title="beattagger train-phrase">Train 8-count model</button>
+    </section>
+    <section class="view" data-view="model">
+      <div class="view-head"><h2>Model</h2></div>
+      <div class="group">
+        <h3>8-count model</h3>
+        <div class="bar">
+          <button data-job="features" data-which="labelled" title="beattagger features --labelled">Refresh features of marked tracks</button>
+          <button data-job="train-phrase" title="beattagger train-phrase">Train 8-count model</button>
+        </div>
         <label title="Leave-one-track-out cross-validation first (slower, prints held-out accuracy)"><input type="checkbox" id="cv" checked> cross-validate</label>
       </div>
-      <div class="bar">
-        <button data-job="eval" title="beattagger eval">Evaluate on marks</button>
-        <button data-job="features" data-which="stale" title="beattagger features --stale">Refresh stale features</button>
-        <button data-job="beatthis" title="beattagger analyze --cached">Add Beat This! to cached</button>
+      <div class="group">
+        <h3>Maintenance</h3>
+        <div class="bar">
+          <button data-job="eval" title="beattagger eval">Evaluate on marks</button>
+          <button data-job="features" data-which="stale" title="beattagger features --stale">Refresh stale features</button>
+          <button data-job="beatthis" title="beattagger analyze --cached">Add Beat This! to cached</button>
+        </div>
       </div>
       <div class="hint" id="model-hint"></div>
+    </section>
+  </aside>
+  <div class="resizer" id="resizer" title="Drag to resize"></div>
+  <main>
+    <div class="tools">
+      <h1>Analysed tracks</h1><span class="count" id="tcount"></span>
+      <span class="spacer"></span>
+      <input id="tfilter" type="text" placeholder="filter…">
+      <label title="Show tracks whose marks cover the whole track"><input type="checkbox" id="tshow-marked"> show marked</label>
+      <div class="menu-wrap">
+        <button id="cols-btn" class="small" aria-haspopup="true">Columns ▾</button>
+        <div class="menu" id="cols-menu" hidden></div>
+      </div>
     </div>
-    <div class="card">
-      <div class="bar" style="margin-bottom:4px"><h2 style="margin:0;flex:1">Analysed tracks</h2>
-        <select id="tsort" title="Least certain first: the tracks most likely to need correcting by hand">
-          <option value="certain">least certain</option><option value="count">least certain 8-count</option>
-          <option value="beat">least certain beats</option><option value="new">newest</option><option value="name">name</option>
-        </select>
-        <label title="Show tracks whose marks cover the whole track"><input type="checkbox" id="tshow-marked"> show marked</label>
-        <input id="tfilter" type="text" placeholder="filter…" style="width:150px"></div>
-      <div class="hint" id="tracks-hint"></div>
-      <div id="tracks-list"></div>
-    </div>
-  </section>
-</main>
+    <div class="hint" id="tracks-hint"></div>
+    <div class="table-wrap" id="tracks-list"></div>
+  </main>
+</div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const S = { status: null, cwd: null, listing: null, searchHits: null, sel: new Set(), jobs: [], open: new Set(),
             finished: new Set(), tracks: [] };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("bt." + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("bt." + k, JSON.stringify(v)); } catch (e) {} },
+};
 
 async function api(url, body) {
   const r = await fetch(url, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -150,6 +233,34 @@ async function api(url, body) {
   if (!r.ok || d.error) throw new Error(d.error || r.statusText);
   return d;
 }
+
+// ------------------------------------------------------------------------------------------- side panel
+// VS Code style: an activity bar picks the view; clicking the open one (or Ctrl+B) collapses the panel.
+let view = store.get("view", "library");
+function showView(v) {
+  view = v; store.set("view", v);
+  $("side").hidden = !v;
+  document.querySelectorAll(".activity button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
+  document.querySelectorAll(".view").forEach(s => s.hidden = s.dataset.view !== v);
+  if (v) store.set("lastView", v);
+}
+document.querySelectorAll(".activity button").forEach(b => b.onclick = () => showView(view === b.dataset.view ? null : b.dataset.view));
+document.addEventListener("keydown", ev => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "b") { ev.preventDefault(); showView(view ? null : store.get("lastView", "library")); }
+});
+showView(view);
+
+(() => {  // drag to resize the panel
+  const root = document.documentElement, r = $("resizer");
+  const w = store.get("sideW", null); if (w) root.style.setProperty("--side-w", w + "px");
+  r.onpointerdown = ev => {
+    ev.preventDefault(); r.setPointerCapture(ev.pointerId); r.classList.add("drag");
+    const x0 = ev.clientX, w0 = $("side").getBoundingClientRect().width;
+    r.onpointermove = e => root.style.setProperty("--side-w", Math.max(260, w0 + e.clientX - x0) + "px");
+    r.onpointerup = () => { r.onpointermove = r.onpointerup = null; r.classList.remove("drag");
+                            store.set("sideW", Math.round($("side").getBoundingClientRect().width)); };
+  };
+})();
 
 // ------------------------------------------------------------------------------------------- status
 async function loadStatus() {
@@ -279,6 +390,16 @@ $("search").onkeydown = ev => { if (ev.key === "Enter") runSearch(); if (ev.key 
 function fmtDur(s) { s = Math.max(0, Math.round(s)); return s >= 3600 ? `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, "0")}` : s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`; }
 
 function renderJobs() {
+  // the activity-bar badge: active jobs, or red when something failed since the Jobs view was last open
+  const active = S.jobs.filter(j => ["queued", "running"].includes(j.state)).length;
+  if (view === "jobs") S.seenFailed = new Set(S.jobs.filter(j => j.state === "failed").map(j => j.id));
+  const unseenFail = S.jobs.some(j => j.state === "failed" && !(S.seenFailed || new Set()).has(j.id));
+  const badge = $("jobs-badge");
+  badge.hidden = !active && !unseenFail;
+  badge.textContent = active || "!";
+  badge.classList.toggle("bad", !active && unseenFail);
+  badge.parentElement.title = `Jobs${active ? ` (${active} active)` : ""}`;
+
   if (!S.jobs.length) { $("jobs").innerHTML = `<div class="empty">No jobs yet.</div>`; return; }
   const now = Date.now() / 1000;
   $("jobs").innerHTML = S.jobs.map(j => {
@@ -298,6 +419,7 @@ function renderJobs() {
   $("jobs").querySelectorAll("[data-log]").forEach(b => b.onclick = () => { const id = +b.dataset.log; S.open.has(id) ? S.open.delete(id) : S.open.add(id); renderJobs(); fillLogs(); });
   fillLogs();
 }
+document.querySelector('.activity [data-view="jobs"]').addEventListener("click", () => renderJobs());
 
 async function fillLogs() {
   for (const id of S.open) {
@@ -318,6 +440,7 @@ async function pollJobs() {
     S.jobs = await api("/api/jobs");
     let changed = false;
     for (const j of S.jobs) if (!["queued", "running"].includes(j.state) && !S.finished.has(j.id)) { S.finished.add(j.id); changed = true; }
+    if (!S.loadedOnce) S.seenFailed = new Set(S.jobs.filter(j => j.state === "failed").map(j => j.id));
     renderJobs();
     if (changed && S.loadedOnce) { refreshListing(); loadTracks(); loadStatus(); }
     S.loadedOnce = true;
@@ -341,53 +464,119 @@ async function loadTracks() {
   // certainty is computed in the background (~0.4 s a track): poll until it's all there
   if (S.tracks.some(t => t.certainty_pending)) tracksTimer = setTimeout(loadTracks, 3000);
 }
+
 // Fraction of the track each model is sure about. Red/amber thresholds come from the hand-marked tracks:
-// the ones with real 8-count errors scored below 0.9.
-const CERT_LEVELS = { beat: [0.95, 0.99], count: [0.9, 0.97] };
-function certCell(t, k) {
+// the ones with real 8-count errors scored below 0.9. Regularity is a property of the track, not an error.
+const LEVELS = { beat: [0.95, 0.99], count: [0.9, 0.97], };
+// Largest sustained tempo change (|local / main - 1|): steady < 5%, live drift / loose intros up to ~15%, beyond
+// that the grid doubled or halved its beats somewhere, or the track really changes tempo.
+const CHANGE_LEVELS = [0.05, 0.15];
+const level = (k, v) => v < LEVELS[k][0] ? "lo" : v < LEVELS[k][1] ? "mid" : "hi";
+const scored = t => !t.certainty_pending && !t.certainty_error;
+// Overall: the weaker of the two, each relative to its own "fine" threshold.
+function overall(t) {
+  if (!scored(t)) return null;
+  return Math.min(t.beat == null ? 1 : t.beat / LEVELS.beat[1], t.count == null ? 1 : t.count / LEVELS.count[1]);
+}
+function pctCell(t, k, title = "") {
   if (t.certainty_pending) return `<td class="n hint">…</td>`;
   if (t.certainty_error) return `<td class="n hint" title="${esc(t.certainty_error)}">err</td>`;
   const v = t[k];
   if (v == null) return `<td class="n hint" title="${k === "count" ? "no trained 8-count model, or old features" : ""}">–</td>`;
-  const [lo, mid] = CERT_LEVELS[k];
-  return `<td class="n cert ${v < lo ? "lo" : v < mid ? "mid" : "hi"}">${Math.floor(v * 100)}%</td>`;
+  return `<td class="n cert ${level(k, v)}" title="${esc(title)}">${Math.floor(v * 100)}%</td>`;
 }
-// Overall: the weaker of the two, each relative to its own "fine" threshold. Tracks still being scored go last.
-function certKey(t, k) {
-  if (t.certainty_pending || t.certainty_error) return 2;
-  if (k === "beat") return t.beat ?? 1;
-  if (k === "count") return t.count ?? 1;
-  return Math.min(t.beat == null ? 1 : t.beat / CERT_LEVELS.beat[1], t.count == null ? 1 : t.count / CERT_LEVELS.count[1]);
-}
+const fmtLen = s => s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "–";
 const fullyMarked = t => t.marked && t.reviewed >= 0.99;
-function renderTracks() {
-  const f = $("tfilter").value.trim().toLowerCase(), by = $("tsort").value;
-  const cmp = {
-    new: (a, b) => (b.analysed_at || "").localeCompare(a.analysed_at || ""),
-    name: (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
-  }[by] || ((a, b) => certKey(a, by) - certKey(b, by) || a.name.localeCompare(b.name));
-  const showMarked = $("tshow-marked").checked;
-  const list = S.tracks.filter(t => (showMarked || !fullyMarked(t)) && (!f || t.name.toLowerCase().includes(f))).sort(cmp);
-  const pending = S.tracks.filter(t => t.certainty_pending).length;
-  $("tracks-hint").textContent = pending ? `Scoring certainty: ${pending} of ${S.tracks.length} to go…` : "";
-  if (!list.length) { $("tracks-list").innerHTML = `<div class="empty">${!S.tracks.length ? "Nothing analysed yet." :
-    f ? "No match." : "All analysed tracks are marked."}</div>`; return; }
-  $("tracks-list").innerHTML = `<table><tr><th>track</th><th>bpm</th>` +
-    `<th title="Share of beats the beat model is sure of">beats</th>` +
-    `<th title="Share of the track where the 1-vs-5 choice is clear">8-count</th><th>marks</th><th></th></tr>` + list.map(t => {
-    const flags = [!t.has_audio && "no audio here", !t.features_ok && "old features", !t.beatthis && "no Beat This!"].filter(Boolean).join(", ");
-    const at = t.weak_at != null ? `&t=${t.weak_at}` : "";
-    return `<tr${fullyMarked(t) ? ` class="done"` : ""}><td title="${esc(t.name)}${flags ? " — " + esc(flags) : ""}">${esc(t.name.length > 52 ? t.name.slice(0, 50) + "…" : t.name)}` +
-      `${flags ? ` <span class="hint">⚠</span>` : ""}</td><td class="n">${t.bpm}</td>${certCell(t, "beat")}${certCell(t, "count")}` +
-      `<td class="n">${t.marked ? Math.round(t.reviewed * 100) + "%" : "–"}</td>` +
-      `<td><a href="/mark?key=${t.key}${at}" title="${at ? "Opens at the least certain spot" : ""}">Mark →</a></td></tr>`;
-  }).join("") + `</table>`;
+const certainOrder = (k) => t => scored(t) ? t[k] : null;
+
+// Every column of the table. To add one: an entry here (and the value in /tracks). `sort` returns the value to
+// sort by (null sorts last either way); `dir` is the direction of the first click; `show: false` hides it until
+// it's switched on in the Columns menu.
+const COLUMNS = [
+  { id: "name", label: "track", always: true, dir: 1, sort: t => t.name.toLowerCase(), cls: "name",
+    cell: t => {
+      const flags = [!t.has_audio && "no audio here", !t.features_ok && "old features", !t.beatthis && "no Beat This!"].filter(Boolean).join(", ");
+      return `<td class="name" title="${esc(t.name)}${flags ? " — " + esc(flags) : ""}">${esc(t.name)}${flags ? ` <span class="hint">⚠</span>` : ""}</td>`;
+    } },
+  { id: "overall", label: "check", title: "How likely the track needs correcting by hand: the weaker of beats and 8-count, each against its own threshold",
+    dir: 1, sort: overall,
+    cell: t => { const v = overall(t);
+      if (v == null) return `<td class="hint">${t.certainty_pending ? "…" : "–"}</td>`;
+      const l = v < 0.97 ? "lo" : v < 1 ? "mid" : "hi";
+      return `<td title="${{ lo: "likely needs checking", mid: "worth a look", hi: "looks fine" }[l]}"><span class="dot ${l}"></span></td>`; } },
+  { id: "bpm", label: "bpm", num: true, dir: -1, sort: t => t.bpm, cell: t => `<td class="n">${t.bpm}</td>` },
+  { id: "regularity", label: "regularity", num: true, dir: -1, sort: t => scored(t) && t.tempo_change != null ? Math.abs(Math.log1p(t.tempo_change)) : null,
+    title: "The largest tempo change that lasts more than ~5 s, against the main tempo (+100% = twice as fast). Odd bars don't count; a section with doubled/halved beats or a real change of tempo does",
+    cell: t => {
+      if (!scored(t) || t.tempo_change == null) return pctCell(t, "tempo_change");
+      const v = t.tempo_change, a = Math.abs(Math.log1p(v));
+      const l = a < Math.log1p(CHANGE_LEVELS[0]) ? "hi" : a < Math.log1p(CHANGE_LEVELS[1]) ? "mid" : "lo";
+      const txt = `${v >= 0 ? "+" : "−"}${Math.round(Math.abs(v) * 100)}%`;
+      if (t.change_at == null) return `<td class="n cert ${l}">${txt}</td>`;
+      const tip = `${v >= 0 ? "faster" : "slower"} at ${fmtLen(t.change_at)} (×${(1 + v).toFixed(2)}): click to open there`;
+      return `<td class="n cert ${l}" title="${esc(tip)}"><a class="cert ${l}" href="/mark?key=${t.key}&t=${t.change_at}">${txt}</a></td>`; } },
+  { id: "beat", label: "beats", num: true, dir: 1, sort: certainOrder("beat"), title: "Share of beats the beat model is sure of",
+    cell: t => pctCell(t, "beat") },
+  { id: "count", label: "8-count", num: true, dir: 1, sort: certainOrder("count"), title: "Share of the track where the 1-vs-5 choice is clear",
+    cell: t => pctCell(t, "count") },
+  { id: "marks", label: "marks", num: true, dir: -1, sort: t => t.marked ? t.reviewed : null, title: "How far through the track your marks are reviewed",
+    cell: t => `<td class="n">${t.marked ? Math.round(t.reviewed * 100) + "%" : "–"}</td>` },
+  { id: "duration", label: "length", num: true, dir: -1, show: false, sort: t => t.duration || null,
+    cell: t => `<td class="n">${fmtLen(t.duration)}</td>` },
+  { id: "analysed", label: "analysed", dir: -1, show: false, sort: t => t.analysed_at || null,
+    cell: t => `<td class="hint">${esc((t.analysed_at || "–").slice(0, 10))}</td>` },
+];
+let hiddenCols = new Set(store.get("hiddenCols", COLUMNS.filter(c => c.show === false).map(c => c.id)));
+let sortBy = store.get("sort", { col: "overall", dir: 1 });
+if (!COLUMNS.some(c => c.id === sortBy.col)) sortBy = { col: "overall", dir: 1 };
+const visibleCols = () => COLUMNS.filter(c => c.always || !hiddenCols.has(c.id));
+
+function renderColsMenu() {
+  $("cols-menu").innerHTML = COLUMNS.filter(c => !c.always).map(c =>
+    `<label title="${esc(c.title || "")}"><input type="checkbox" data-col="${c.id}" ${hiddenCols.has(c.id) ? "" : "checked"}> ${esc(c.label)}</label>`).join("");
+  $("cols-menu").querySelectorAll("[data-col]").forEach(cb => cb.onchange = () => {
+    cb.checked ? hiddenCols.delete(cb.dataset.col) : hiddenCols.add(cb.dataset.col);
+    store.set("hiddenCols", [...hiddenCols]); renderTracks();
+  });
 }
-$("tsort").onchange = () => { try { localStorage.setItem("bt.tsort", $("tsort").value); } catch (e) {} renderTracks(); };
-try { const v = localStorage.getItem("bt.tsort"); if (v) $("tsort").value = v; } catch (e) {}
+$("cols-btn").onclick = ev => { ev.stopPropagation(); renderColsMenu(); $("cols-menu").hidden = !$("cols-menu").hidden; };
+document.addEventListener("click", ev => { if (!ev.target.closest(".menu-wrap")) $("cols-menu").hidden = true; });
+
+function renderTracks() {
+  const f = $("tfilter").value.trim().toLowerCase();
+  const showMarked = $("tshow-marked").checked;
+  const col = COLUMNS.find(c => c.id === sortBy.col), dir = sortBy.dir;
+  const key = new Map(S.tracks.map(t => [t, col.sort(t)]));
+  const list = S.tracks.filter(t => (showMarked || !fullyMarked(t)) && (!f || t.name.toLowerCase().includes(f))).sort((a, b) => {
+    const x = key.get(a), y = key.get(b);
+    if (x == null || y == null) return (x == null) - (y == null) || a.name.localeCompare(b.name);
+    return (x < y ? -1 : x > y ? 1 : 0) * dir || a.name.localeCompare(b.name);
+  });
+  const pending = S.tracks.filter(t => t.certainty_pending).length;
+  $("tracks-hint").textContent = pending ? `Scoring tracks: ${pending} of ${S.tracks.length} to go…` : "";
+  $("tcount").textContent = S.tracks.length ? `${list.length}${list.length < S.tracks.length ? ` of ${S.tracks.length}` : ""}` : "";
+  if (!list.length) { $("tracks-list").innerHTML = `<div class="empty">${!S.tracks.length ? "Nothing analysed yet: pick some files in the Library panel." :
+    f ? "No match." : "All analysed tracks are marked."}</div>`; return; }
+  const cols = visibleCols();
+  const head = cols.map(c => `<th class="sortable${c.num ? " n" : ""}${c.id === sortBy.col ? " sorted" : ""}" data-sort="${c.id}" title="${esc(c.title || "")}">` +
+    `${esc(c.label)}${c.id === sortBy.col ? `<span class="arrow">${dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`).join("");
+  const scroll = $("tracks-list").scrollTop;
+  $("tracks-list").innerHTML = `<table><thead><tr>${head}<th></th></tr></thead><tbody>` + list.map(t => {
+    const at = t.weak_at != null ? `&t=${t.weak_at}` : "";
+    return `<tr${fullyMarked(t) ? ` class="done"` : ""} data-key="${esc(t.key)}${at}">${cols.map(c => c.cell(t)).join("")}` +
+      `<td><a href="/mark?key=${t.key}${at}" title="${at ? "Opens at the least certain spot" : ""}">Mark →</a></td></tr>`;
+  }).join("") + `</tbody></table>`;
+  $("tracks-list").scrollTop = scroll;
+  $("tracks-list").querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
+    const c = COLUMNS.find(c => c.id === th.dataset.sort);
+    sortBy = sortBy.col === c.id ? { col: c.id, dir: -sortBy.dir } : { col: c.id, dir: c.dir || 1 };
+    store.set("sort", sortBy); renderTracks();
+  });
+  $("tracks-list").querySelectorAll("tbody tr").forEach(tr => tr.ondblclick = () => location.href = `/mark?key=${tr.dataset.key}`);
+}
 $("tfilter").oninput = renderTracks;
-$("tshow-marked").onchange = () => { try { localStorage.setItem("bt.tshowMarked", $("tshow-marked").checked ? "1" : ""); } catch (e) {} renderTracks(); };
-try { $("tshow-marked").checked = localStorage.getItem("bt.tshowMarked") === "1"; } catch (e) {}
+$("tshow-marked").checked = [true, 1].includes(store.get("tshowMarked", false));
+$("tshow-marked").onchange = () => { store.set("tshowMarked", $("tshow-marked").checked); renderTracks(); };
 
 (async () => {
   await loadStatus();

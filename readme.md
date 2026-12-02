@@ -39,7 +39,7 @@ analyze (GPU, cached)  ->  report / scan / listen  ->  label what you hear  ->  
 | `tune` | random-search the hand-tuned cue model's weights/penalties on your labels, saved to `models/phrasing.json`. |
 | `scan PATHS` | table over many cached tracks. `--shifts` lists only tracks with shifts or odd bars. |
 | `train PATHS` | learn from existing tags: genre classifier (multi-label, cross-validated by artist) and your BPM convention (your tags are half-time). Uses only already-analysed tracks unless `--analyse` is given. |
-| `tag PATHS` | write BPM (only missing or `bpm-auto` ones unless `--force-bpm`), `--genre` (only empty unless `--force-genre`), `--phrasing` (a `PHRASING` tag). `-n` is a dry run. |
+| `tag PATHS` | write BPM (only missing or `bpm-auto` ones unless `--force-bpm`), `--genre` (only empty unless `--force-genre`), `--phrasing` (a `PHRASING` tag plus comment keywords, below). `-n` is a dry run. |
 | `serve` | the web app (Analyse + Mark pages, GPU job queue). `--watch` also runs the watcher; this is the Docker default. `--library DIR` sets the folders it can browse (default `$BEATTAGGER_LIBRARY`). |
 | `watch` | the watcher alone: FLAC -> Opus, analyse, tag BPM, move to the output dir. |
 | `info` | where things live and what's trained. |
@@ -95,3 +95,18 @@ beattagger listen quimbara -s 2:15 -d 40
 * `BEATTAGGER_BPM_MODE`: `auto` (default) follows the convention learned by `train`; until then it writes
   allin1's raw estimate as before. Other values: `beat` (quarter notes) and `half`.
 * Watcher: `TAG_GENRE`, `TAG_PHRASING` (default false), `OPUS_BITRATE`, `STABLE_SECS`.
+
+### Comment keywords (for smart playlists)
+
+`tag --phrasing` (and the watcher with `TAG_PHRASING=true`) adds these words to the comment tag, next to
+`bpm-auto`, so players that filter on "comment contains" (e.g. Symfonium) can use them. Re-tagging replaces only
+these words; anything else in the comment is kept. Thresholds are in `certainty.py`.
+
+| keyword | meaning |
+|---|---|
+| `phr-steady` / `phr-shifts` | the 8-count never / sometimes resets (the `PHRASING` tag has the times) |
+| `cnt-sure` / `cnt-unsure` | 8-count certainty >= / < 0.90 |
+| `beat-sure` / `beat-unsure` | beat certainty >= / < 0.95 |
+| `tempo-steady` / `tempo-change` | largest sustained tempo change < / >= 25% (a doubled/halved grid section, or a real time change) |
+
+A score that can't be computed (e.g. no trained 8-count model) gets no keyword.

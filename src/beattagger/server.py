@@ -78,11 +78,13 @@ def _track_list(store: Store, cache: certainty.Cache | None = None) -> list[dict
         extra = {}
         if cache is not None:
             c = cache.get(store, t.key)
+            # every cached measure goes through, so a new one only needs a column on the page
             extra = ({"certainty_pending": True} if c is None else
-                     {k: c.get(k) for k in ("beat", "count", "weak_at")} | ({"certainty_error": c["error"]} if "error" in c else {}))
+                     {k: v for k, v in c.items() if k not in ("stamp", "error", "beat_weak_at")}
+                     | ({"certainty_error": c["error"]} if "error" in c else {}))
         out.append({**extra, "key": t.key, "name": t.name, "reviewed": round(min(1.0, until / max(t.duration, 1)), 2),
                     "marked": bool(ann), "analysed_at": t.meta.get("analysed_at"),
-                    "bpm": round(t.bpm, 1), "has_audio": t.local_path() is not None,
+                    "bpm": round(t.bpm, 1), "duration": round(t.duration or 0, 1), "has_audio": t.local_path() is not None,
                     "beatthis": "bt_beats" in t.meta,
                     "features_ok": t.meta.get("features_version", 1) >= FEATURES_VERSION})
     return sorted(out, key=lambda x: x["name"].lower())

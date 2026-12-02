@@ -33,7 +33,7 @@
   #detail { height: 300px; cursor: crosshair; }
   .info { display: flex; gap: 18px; flex-wrap: wrap; margin: 8px 0; color: var(--dim); }
   .info b { color: var(--text); font-weight: 600; }
-  .cols { display: grid; grid-template-columns: 1fr 340px; gap: 14px; margin-top: 6px; }
+  .cols { display: grid; grid-template-columns: 1fr 510px; gap: 14px; margin-top: 6px; }
   @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
   .card h3 { margin: 0 0 6px; font-size: 13px; }
@@ -62,7 +62,10 @@
   <datalist id="tracklist"></datalist>
   <span class="title" id="title">No track loaded</span>
   <button id="play" title="Space">▶ Play</button>
-  <label>speed <select id="speed"><option>1</option><option>0.9</option><option>0.75</option><option>0.5</option></select></label>
+  <label title="Playback speed">speed <input id="speed" type="range" min="0" max="6" step="1" value="3" style="width:90px">
+    <span id="speedval" style="display:inline-block;width:3.2em">1×</span></label>
+  <label title="Time-stretch so the pitch stays the same at other speeds (computed when the speed changes)">
+    <input id="keeppitch" type="checkbox"> keep pitch</label>
   <button id="clicks" class="on" title="C">Clicks on</button>
   <label>music <input id="musicvol" type="range" min="0" max="1" step="0.05" value="0.7"></label>
   <label title="How late your key taps are, compensated when tapping 1/5 during playback">tap lag
@@ -125,6 +128,9 @@
         <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>nudge selection ±10 ms (<kbd>Shift</kbd>: ±1 ms)</td></tr>
         <tr><td><kbd>N</kbd></td><td>snap selection to the nearest activation peak</td></tr>
         <tr><td><kbd>E</kbd></td><td>evenly space selection between its first and last beat</td></tr>
+        <tr><td><kbd>F</kbd></td><td>fill between pins: the selection's endpoints and pinned beats are kept; the beats between each pair are replaced by evenly spaced ones, how many taken from the pins' counts (1→1: 7, 1→5: 3; more whole 8-counts if the gap is long)</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>9</kbd></td><td>fill by hand: put exactly that many beats between the first and last selected beat</td></tr>
+        <tr><td><kbd>G</kbd></td><td>continue: repeat the selection's spacing after its last beat, then select the new stretch (press again to keep going)</td></tr>
         <tr><td><kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd></td><td>move selection half a beat later / earlier (off-beat lock)</td></tr>
         <tr><td><kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd></td><td>double / halve beats in selection</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>select all beats</td></tr>
@@ -295,7 +301,7 @@ async function loadTrack(key) {
   recount();
   S.dirty = false; setStatus(ann ? `loaded your marks (${ann.updated || ""})` : "starting from the model");
   // audio
-  S.buffer = null; S.peaks = null;
+  S.buffer = null; S.peaks = null; S.stretched = new Map();
   if (!d.has_audio) { setStatus("audio file not found on this machine (path_map.json?)", "err"); return; }
   setStatus("decoding audio…");
   try { S.buffer = await decode(`/audio?key=${key}`); }
@@ -327,15 +333,82 @@ function computePeaks() {
 // ---------------------------------------------------------------------------------------------- playback
 function now() { return S.playing ? S.startOff + (ctx.currentTime - S.startCtx) * S.rate : S.playhead; }
 
-function play() {
+// Speeds on the stepped slider. With "keep pitch" the buffer is time-stretched (WSOLA) and played at rate 1,
+// so the clock maths stays the same: track time = startOff + elapsed * S.rate either way.
+const SPEEDS = [0.5, 0.75, 0.9, 1, 1.25, 1.5, 2];
+function speed() { return SPEEDS[+$("speed").value] ?? 1; }
+function keepPitch() { return $("keeppitch").checked && speed() !== 1; }
+S.stretched = new Map();   // rate -> Promise<AudioBuffer>, for the current S.buffer
+
+// WSOLA: overlap-add Hann frames (50% overlap) read at hop Hs*rate, each frame shifted by up to ±N/4 samples to
+// best line up with the natural continuation of the previous one. Search on a decimated mono copy, then refine.
+async function timeStretch(buf, rate) {
+  const sr = buf.sampleRate, N = sr > 50000 ? 4096 : 2048, Hs = N / 2, Ha = Hs * rate, tol = N / 4, D = 8;
+  const ch = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
+  const L = buf.length, outLen = Math.ceil(L / rate);
+  const mono = new Float32Array(L); for (const x of ch) for (let i = 0; i < L; i++) mono[i] += x[i];
+  const m = new Float32Array(Math.floor(L / D)); for (let i = 0; i < m.length; i++) m[i] = mono[i * D];
+  const win = new Float32Array(N); for (let n = 0; n < N; n++) win[n] = 0.5 - 0.5 * Math.cos(2 * Math.PI * n / N);
+  const out = ch.map(() => new Float32Array(outLen + N));
+  const T = Hs / D;          // template length in decimated samples
+  let prev = 0, t0 = performance.now();
+  for (let k = 0; k * Hs < outLen; k++) {
+    let pos = 0;
+    if (k > 0) {
+      const target = prev + Hs, nom = Math.round(k * Ha);
+      const lo = Math.max(0, nom - tol), hi = Math.min(L - N, nom + tol);
+      if (hi < lo) pos = Math.max(0, Math.min(L - N, nom));
+      else if (target + Hs >= L) pos = lo;
+      else {
+        const td = Math.floor(target / D); let best = -Infinity, bd = Math.floor(lo / D);
+        for (let c = Math.floor(lo / D); c <= Math.floor(hi / D); c++) {
+          let s = 0; for (let j = 0; j < T; j++) s += m[td + j] * m[c + j];
+          if (s > best) { best = s; bd = c; }
+        }
+        best = -Infinity; pos = bd * D;
+        for (let p = Math.max(lo, bd * D - D); p <= Math.min(hi, bd * D + D); p++) {
+          let s = 0; for (let j = 0; j < Hs; j += 2) s += mono[target + j] * mono[p + j];
+          if (s > best) { best = s; pos = p; }
+        }
+      }
+    }
+    const o = k * Hs, n1 = Math.min(N, L - pos);
+    for (let c = 0; c < ch.length; c++) { const x = ch[c], y = out[c]; for (let n = 0; n < n1; n++) y[o + n] += win[n] * x[pos + n]; }
+    prev = pos;
+    if (performance.now() - t0 > 40) { await new Promise(r => setTimeout(r)); t0 = performance.now(); }
+  }
+  const res = ctx.createBuffer(ch.length, outLen, sr);
+  out.forEach((y, c) => res.copyToChannel(y.subarray(0, outLen), c));
+  return res;
+}
+function stretchedBuffer(rate) {
+  if (!S.stretched.has(rate)) {
+    const buf = S.buffer;
+    S.stretched.set(rate, timeStretch(buf, rate).catch(e => { S.stretched.delete(rate); throw e; }));
+  }
+  return S.stretched.get(rate);
+}
+
+let playReq = 0;
+async function play() {
   if (!S.buffer) return;
   ctx.resume();
-  S.rate = parseFloat($("speed").value);
-  const src = ctx.createBufferSource(); src.buffer = S.buffer; src.playbackRate.value = S.rate;
+  const rate = speed(), buf0 = S.buffer, req = ++playReq;
+  let buf = buf0, bufRate = rate;
+  if (keepPitch()) {
+    const p = stretchedBuffer(rate);
+    setStatus(`time-stretching to ${rate}×…`);
+    try { buf = await p; } catch (e) { setStatus(`time-stretch failed: ${e}`, "err"); return; }
+    if (req !== playReq || S.buffer !== buf0 || S.playing) return;   // superseded while stretching
+    setStatus(`playing at ${rate}×, pitch kept`);
+    bufRate = 1;
+  }
+  S.rate = rate;
+  const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = bufRate;
   const g = ctx.createGain(); g.gain.value = parseFloat($("musicvol").value);
   src.connect(g).connect(ctx.destination);
   S.startCtx = ctx.currentTime + 0.05; S.startOff = S.playhead;
-  src.start(S.startCtx, S.playhead);
+  src.start(S.startCtx, bufRate === 1 && rate !== 1 ? S.playhead / rate : S.playhead);
   src.onended = () => { if (S.src === src) { S.playhead = now(); S.playing = false; S.src = null; updatePlayBtn(); } };
   S.src = src; S.gain = g; S.playing = true; S.lastSched = S.playhead - 0.001;
   updatePlayBtn();
@@ -637,6 +710,63 @@ function evenSpace() {
   const t0 = S.beats[r[0]].t, t1 = S.beats[r[1]].t, n = r[1] - r[0];
   edit(() => { for (let k = r[0] + 1; k < r[1]; k++) S.beats[k].t = t0 + (t1 - t0) * (k - r[0]) / n; });
 }
+function fillBetween(n) {
+  const r = selRange(); if (!r || r[1] === r[0]) { setStatus("fill: select two beats first", "dirty"); return; }
+  const t0 = S.beats[r[0]].t, t1 = S.beats[r[1]].t;
+  edit(() => {
+    const add = []; for (let k = 1; k <= n; k++) add.push({ t: t0 + (t1 - t0) * k / (n + 1), a: 0 });
+    S.beats.splice(r[0] + 1, r[1] - r[0] - 1, ...add);
+  });
+  S.sel = [r[0], r[0] + n + 1];
+}
+// reference beat period for F: beats outside the selection if there are enough, else assume the shortest gap is a single 8-count
+function fillRef(r, segs) {
+  const out = []; for (let i = 1; i < S.beats.length; i++)
+    if (i <= r[0] || i - 1 >= r[1]) out.push(S.beats[i].t - S.beats[i - 1].t);
+  if (out.length >= 4) { out.sort((a, b) => a - b); return out[Math.floor(out.length / 2)]; }
+  const pinned = segs.filter(g => g.base);
+  if (!pinned.length) return null;
+  return Math.min(...pinned.map(g => g.dur / g.base));
+}
+function smartFill() {
+  const r = selRange(); if (!r || r[1] === r[0]) { setStatus("fill: select at least two beats", "dirty"); return; }
+  const anchors = [r[0]]; for (let i = r[0] + 1; i < r[1]; i++) if (S.beats[i].a) anchors.push(i); anchors.push(r[1]);
+  const segs = [];
+  for (let j = 1; j < anchors.length; j++) {
+    const A = S.beats[anchors[j - 1]], B = S.beats[anchors[j]];
+    segs.push({ t0: A.t, dur: B.t - A.t, base: A.a && B.a ? ((B.a - A.a + 8) % 8) || 8 : 0 });
+  }
+  const ref = fillRef(r, segs);
+  for (const g of segs) {
+    if (g.base) g.n = ref ? g.base + 8 * Math.max(0, Math.round((g.dur / ref - g.base) / 8)) : g.base;
+    else if (ref) g.n = Math.max(1, Math.round(g.dur / ref));
+    else { setStatus("fill: pin both ends (or have some beats elsewhere to take the tempo from)", "dirty"); return; }
+  }
+  const keep = anchors.map(i => S.beats[i]);
+  edit(() => {
+    const mid = [keep[0]];
+    segs.forEach((g, j) => { for (let k = 1; k < g.n; k++) mid.push({ t: g.t0 + g.dur * k / g.n, a: 0 }); mid.push(keep[j + 1]); });
+    S.beats.splice(r[0], r[1] - r[0] + 1, ...mid);
+  });
+  S.sel = [S.beats.indexOf(keep[0]), S.beats.indexOf(keep[keep.length - 1])];
+  const added = S.sel[1] - S.sel[0] + 1 - keep.length;
+  setStatus(`filled ${segs.length} gap${segs.length > 1 ? "s" : ""} (+${added} beats)` + (segs.some(g => g.n > 8) ? " – some gaps span several 8-counts, check them" : ""), "dirty");
+}
+function continueGrid() {
+  const r = selRange(); if (!r || r[1] === r[0]) { setStatus("continue: select at least two beats", "dirty"); return; }
+  const last = S.beats[r[1]], gaps = [];
+  for (let i = r[0] + 1; i <= r[1]; i++) gaps.push(S.beats[i].t - S.beats[i - 1].t);
+  const ts = []; let t = last.t; for (const g of gaps) { t += g; ts.push(t); }
+  if (ts[ts.length - 1] > duration()) { setStatus("continue: would run past the end of the track", "dirty"); return; }
+  const lo = last.t + gaps[0] / 2, hi = ts[ts.length - 1] + gaps[gaps.length - 1] / 2;
+  if (S.beats.some(b => b.a && b.t > lo && b.t < hi)) { setStatus("continue: a pinned beat is in the way – select up to it and press F", "dirty"); return; }
+  edit(() => {
+    S.beats = S.beats.filter(b => b === last || b.t <= last.t || b.t >= hi);
+    S.beats.push(...ts.map(t => ({ t, a: 0 })));
+  });
+  const a = S.beats.indexOf(last); S.sel = [a, a + ts.length];
+  const end = ts[ts.length - 1]; if (end > S.view.start + S.view.span) S.view.start = Math.max(0, Math.min(duration() - S.view.span, end - S.view.span * 0.7));
+}
 function halveBeats() {
   const r = selRange(); if (!r) return;
   edit(() => { S.beats = S.beats.filter((b, k) => k < r[0] || k > r[1] || (k - r[0]) % 2 === 0 || b.a); });
@@ -654,6 +784,7 @@ window.addEventListener("keydown", ev => {
   if (ctrl && (k.toLowerCase() === "y" || (k.toLowerCase() === "z" && ev.shiftKey))) { ev.preventDefault(); redo(); return; }
   if (ctrl && k.toLowerCase() === "a") { ev.preventDefault(); S.sel = [0, S.beats.length - 1]; return; }
   if (!S.data) return;
+  if (ev.altKey && !ctrl && /^(Digit|Numpad)[1-9]$/.test(ev.code)) { ev.preventDefault(); fillBetween(parseInt(ev.code.slice(-1))); return; }
   const r = selRange();
   switch (true) {
     case k === " ": ev.preventDefault(); S.playing ? stop() : play(); break;
@@ -666,6 +797,8 @@ window.addEventListener("keydown", ev => {
       edit(() => { for (let i = r[0]; i <= r[1]; i++) S.beats[i].t += sgn * step; }); break; }
     case k.toLowerCase() === "n": snapToPeaks(); break;
     case k.toLowerCase() === "e": evenSpace(); break;
+    case k.toLowerCase() === "f": smartFill(); break;
+    case k.toLowerCase() === "g": continueGrid(); break;
     case k.toLowerCase() === "h": if (r) { const hb = (k === "H" ? -1 : 1) * medianIbi() / 2; edit(() => { for (let i = r[0]; i <= r[1]; i++) S.beats[i].t += hb; }); } break;
     case k.toLowerCase() === "u": regionKey(k === "U"); break;
     case k === "d": doubleBeats(); break;
@@ -712,7 +845,17 @@ $("undo").onclick = undo;
 $("save").onclick = save;
 $("reset").onclick = () => { if (!S.data || !confirm("Replace your marks with the model's beats?")) return;
   edit(() => { S.beats = S.data.model.seed.map(([t, a]) => ({ t, a })); S.reviewed = 0; S.unmetered = []; S.pendingU = null; }); };
-$("speed").onchange = () => { if (S.playing) { stop(); play(); } };
+function showSpeed() { $("speedval").textContent = speed() + "×"; }
+try { const v = localStorage.getItem("mark.speed"); if (v !== null && SPEEDS[+v] !== undefined) $("speed").value = v; } catch (e) {}
+try { $("keeppitch").checked = localStorage.getItem("mark.keeppitch") === "1"; } catch (e) {}
+showSpeed();
+$("speed").oninput = showSpeed;
+$("speed").onchange = $("keeppitch").onchange = () => {
+  try { localStorage.setItem("mark.speed", $("speed").value); localStorage.setItem("mark.keeppitch", $("keeppitch").checked ? "1" : "0"); } catch (e) {}
+  showSpeed(); $("speed").blur(); $("keeppitch").blur();
+  if (keepPitch() && S.buffer) stretchedBuffer(speed()).catch(() => {});   // start stretching right away
+  if (S.playing) { stop(); play(); }
+};
 try { const v = localStorage.getItem("mark.musicvol"); if (v !== null && isFinite(v)) $("musicvol").value = v; } catch (e) {}
 $("musicvol").oninput = () => {
   if (S.gain) S.gain.gain.value = parseFloat($("musicvol").value);
