@@ -177,6 +177,7 @@
         <tr><td><kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd></td><td>double / halve beats in selection</td></tr>
         <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>select all beats</td></tr>
         <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>prev/next beat (seek 5 s if nothing selected)</td></tr>
+        <tr><td><kbd>Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>prev/next 1 (<kbd>Alt</kbd>+<kbd>Shift</kbd>: extend the selection to it)</td></tr>
         <tr><td><kbd>+</kbd> <kbd>-</kbd> / wheel</td><td>zoom / scroll (Ctrl+wheel zooms)</td></tr>
         <tr><td><kbd>U</kbd></td><td>start / end an unmetered region at the playhead (<kbd>Shift</kbd>+<kbd>U</kbd>: end at the end of the track). Inside a region: remove it</td></tr>
         <tr><td><kbd>V</kbd></td><td>mark reviewed up to playhead (<kbd>Shift</kbd>+<kbd>V</kbd>: whole track)</td></tr>
@@ -864,6 +865,16 @@ window.addEventListener("keydown", ev => {
     case k === "D": halveBeats(); break;
     case k === "ArrowLeft" || k === "ArrowRight": {
       ev.preventDefault(); const d = k === "ArrowLeft" ? -1 : 1;
+      if (ev.altKey && S.beats.length) {   // Alt: jump to the prev/next count 1 (Alt+Shift extends the selection)
+        let from = r ? (d < 0 ? r[0] : r[1]) : nearestBeat(now());
+        if (!r && (S.beats[from].t - now()) * d > 0) from -= d;   // from the playhead, the nearest 1 ahead counts
+        let i = from + d; while (i >= 0 && i < S.beats.length && S.counts[i] !== 1) i += d;
+        if (i < 0 || i >= S.beats.length) break;
+        S.sel = ev.shiftKey && r ? [Math.min(r[0], i), Math.max(r[1], i)] : [i, i];
+        const bt = S.beats[i].t; if (bt < S.view.start || bt > S.view.start + S.view.span) S.view.start = Math.max(0, bt - S.view.span / 2);
+        if (!S.playing) S.playhead = bt;
+        break;
+      }
       if (r) { const i = Math.max(0, Math.min(S.beats.length - 1, (d < 0 ? r[0] : r[1]) + d));
                S.sel = ev.shiftKey ? [Math.min(r[0], i), Math.max(r[1], i)] : [i, i];
                const bt = S.beats[i].t; if (bt < S.view.start || bt > S.view.start + S.view.span) S.view.start = Math.max(0, bt - S.view.span / 2);
