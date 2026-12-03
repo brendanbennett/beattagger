@@ -2,7 +2,8 @@
 
     /          Analyse: browse the library, queue analysis / features / training, watch jobs.
     /tag       Tag: check each file's BPM / genre tags against the estimate, and write BPM + comment keywords.
-    /mark      Mark: hand-mark beats and 8-counts on an analysed track.
+    /mark      Mark: hand-mark beats and 8-counts on an analysed track, with the Tag page's scores for the marks as
+               they are (unsaved too: /api/preview), and writing the file's tags from there.
 
 All GPU work goes through one job queue (jobs.py), so the GUI and the download watcher never use the GPU at the
 same time. Analysis only works where the GPU stack is installed (the Docker image); elsewhere the page says so.
@@ -81,7 +82,7 @@ def _track_list(store: Store, cache: certainty.Cache | None = None) -> list[dict
             c = cache.get(store, t.key)
             # every cached measure goes through, so a new one only needs a column on the page
             extra = ({"certainty_pending": True} if c is None else
-                     {k: v for k, v in c.items() if k not in ("stamp", "error", "beat_weak_at")}
+                     {k: v for k, v in c.items() if k not in ("stamp", "error", "beat_weak_at", "count_weak_at")}
                      | ({"certainty_error": c["error"]} if "error" in c else {}))
         out.append({**extra, "key": t.key, "name": t.name, "reviewed": round(min(1.0, until / max(t.duration, 1)), 2),
                     "marked": bool(ann), "analysed_at": t.meta.get("analysed_at"),
@@ -139,6 +140,35 @@ def _tag_row(store: Store, t, c: dict | None) -> dict:
     return row
 
 
+_model_memo: dict[str, tuple[list, dict, object]] = {}
+
+
+def _preview(store: Store, app, key: str, body: dict) -> dict:
+    """The Tag page's row for one track as it would be with the Mark page's unsaved marks (`body`: the same as
+    /save's). The model part is memoised per track, so this costs a few ms once the track is warm."""
+    t = store.load_key(key)
+    if t is None:
+        raise KeyError(key)
+    labels = t.labels
+    # everything model_scores depends on: the cache stamp minus the labels file, plus the labels it reads
+    st = certainty.stamp(store, key, app.params, labels=False) + [labels.get("downbeat_offset"), labels.get("bpm")]
+    hit = _model_memo.get(key)
+    if hit is None or hit[0] != st:
+        scores, ph = certainty.model_scores(t, app.params)
+        hit = _model_memo[key] = (st, scores, ph)
+        while len(_model_memo) > 8:
+            _model_memo.pop(next(iter(_model_memo)))
+    ann = {"beats": body.get("beats") or [], "reviewed_until": float(body.get("reviewed_until") or 0),
+           "unmetered": body.get("unmetered") or []}
+    c = certainty.finish(hit[1], hit[2], labels | {"annotation": ann})
+    row = _tag_row(store, t, c)
+    until = ann["reviewed_until"]
+    row |= {"marked": bool(ann["beats"]) and until > 0, "reviewed": round(min(1.0, until / max(t.duration, 1)), 2),
+            "checked": bool(c.get("checked")), "beat_weak_at": c.get("beat_weak_at"),
+            "count_weak_at": c.get("count_weak_at")}
+    return row
+
+
 def _tag_list(store: Store, cache: certainty.Cache) -> list[dict]:
     return sorted((_tag_row(store, t, cache.get(store, t.key)) for t in store.all_tracks()),
                   key=lambda r: r["name"].lower())
@@ -160,8 +190,9 @@ def _write_tags(store: Store, app, body: dict) -> dict:
     if bpm is not None and not 20 <= bpm <= 400:
         raise ValueError(f"BPM {bpm} is out of range")
     kw = None
+    c = app.certainty.get(store, t.key)
     if body.get("keywords"):
-        c = app.certainty.get(store, t.key) or certainty.compute(t, app.params)
+        c = c or certainty.compute(t, app.params)  # e.g. just after the Mark page saved new marks
         if "error" in c:
             raise ValueError(f"no certainty for this track: {c['error']}")
         kw = certainty.keywords(c)
@@ -170,7 +201,7 @@ def _write_tags(store: Store, app, body: dict) -> dict:
     with _lock:
         tags.write(path, bpm=bpm, keywords=kw, auto=False)
         store.remember_path(t, path)
-    return _tag_row(store, t, app.certainty.get(store, t.key))
+    return _tag_row(store, t, c)
 
 
 # ---------------------------------------------------------------------------------------------- library
@@ -445,6 +476,8 @@ def make_handler(app: App):
                     return self._save(q)
                 if u.path == "/api/tag":
                     return self._json(_write_tags(Store(app.home), app, self._body()))
+                if u.path == "/api/preview":
+                    return self._json(_preview(Store(app.home), app, q["key"], self._body()))
                 if u.path == "/api/jobs":
                     if not app.can_analyse:
                         return self._json({"error": "analysis needs the GPU stack: use the Docker service"}, 400)

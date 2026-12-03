@@ -10,6 +10,7 @@
     --wave: #4b5563; --wave-hi: #6b7280; --beat: #9ca3af; --one: #f5c542; --five: #4fb3e8;
     --shift: #ef4444; --sel: #a78bfa; --play: #ffffff; --act: #22c55e; --dact: #f97316;
     --reviewed: #16a34a; --model: #6b7280; --accent: #a78bfa; --unmetered: #94a3b8;
+    --ok: #22c55e; --warn: #f5c542; --bad: #ef4444;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
@@ -53,11 +54,34 @@
   #layers button { padding: 2px 8px; font-size: 12px; color: var(--dim); }
   #layers button.on { color: var(--text); border-color: var(--lc); box-shadow: inset 3px 0 0 var(--lc); }
   .err { color: var(--shift); }
+  /* tag strip: the Tag page's row for this track, following the marks as they are (saved or not) */
+  .tagbar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 0 0 8px; padding: 6px 10px;
+            background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--dim); }
+  .tagbar h3 { margin: 0; font-size: 13px; color: var(--text); }
+  .tagbar b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tagbar.stale .live { opacity: .55; transition: opacity .2s; }
+  .tagbar .est { display: inline-flex; align-items: center; gap: 3px; }
+  .tagbar .est input { width: 62px; padding: 1px 4px; text-align: right; font-variant-numeric: tabular-nums; }
+  .tagbar .est input.changed { border-color: var(--warn); color: var(--warn); }
+  .tagbar .est button { padding: 0 5px; font-size: 11px; min-width: 24px; }
+  .tagbar a.jump { cursor: pointer; text-decoration: none; }
+  .tagbar a.jump:hover { text-decoration: underline; }
+  .cert.lo { color: var(--bad); } .cert.mid { color: var(--warn); } .cert.hi { color: var(--ok); }
+  .tagbar .diff { color: var(--warn); }
+  .pill { font-size: 10.5px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line); color: var(--dim);
+          white-space: nowrap; margin-left: 3px; font-weight: 400; }
+  .pill.done { color: var(--ok); border-color: #1d5a35; }
+  .kw { font: 11.5px ui-monospace, monospace; }
+  .kw .new { color: var(--warn); } .kw .gone { color: var(--bad); text-decoration: line-through; } .kw .same { color: var(--dim); }
+  #tg-state.ok { color: var(--ok); }
+  button:disabled { opacity: .45; cursor: default; }
+  #play { width: 6.6em; text-align: center; white-space: nowrap; }   /* same width as Play and as Pause */
 </style>
 </head>
 <body>
 <header>
   <a href="/" class="navlink" title="Analyse: browse the library, queue analysis and training">← Analyse</a>
+  <a href="/tag" class="navlink" title="Tag: check and write every file's BPM and comment keywords">Tag</a>
   <input id="tracks" type="text" list="tracklist" placeholder="Search analysed tracks…">
   <datalist id="tracklist"></datalist>
   <span class="title" id="title">No track loaded</span>
@@ -96,6 +120,23 @@
       <span><i class="sw" style="background:var(--model)"></i>model</span>
       <span><i class="sw" style="background:var(--unmetered)"></i>unmetered</span>
     </span>
+  </div>
+  <div class="tagbar stale" id="tagbar">
+    <h3 title="What the Tag page shows for this track, worked out from the marks as they are now (saved or not)">Tags</h3>
+    <span class="live" title="The BPM in the file now (auto = written by the watcher / tag, not confirmed by hand)">file BPM <b id="tg-file">–</b></span>
+    <span class="live est" id="tg-est-box">estimate
+      <button id="tg-half" title="Halve">½</button>
+      <input id="tg-bpm" type="number" step="1" min="20" max="400">
+      <button id="tg-double" title="Double">×2</button>
+      <button id="tg-reset" title="Back to the estimate" hidden>↺</button></span>
+    <span class="live" title="Share of beats the beat model is sure of (beat-sure ≥ 95%). The model's own score: marks don't change it. Click: go to the weakest stretch">beats <b id="tg-beat">–</b></span>
+    <span class="live" title="Share of the track where the model's 1-vs-5 choice is clear (cnt-sure ≥ 90%). The model's own score: marks don't change it. Click: go to the weakest stretch">8-count <b id="tg-count">–</b></span>
+    <span class="live" title="Largest sustained tempo change against the main tempo (tempo-change ≥ 25%); measured on your marks once they are reviewed to the end. Click: go there">regularity <b id="tg-reg">–</b></span>
+    <span class="live" title="Comment keywords to write (yellow = new, struck out = removed from the file's comment)">keywords <span id="tg-kw" class="kw">–</span></span>
+    <span class="spacer"></span>
+    <label title="Also write the comment keywords (shared with the Tag page's setting)"><input type="checkbox" id="tg-kwon" checked> keywords</label>
+    <button id="tg-write" class="primary" disabled>Write tags</button>
+    <span id="tg-state"></span>
   </div>
   <div class="cols">
     <div class="card">
@@ -210,7 +251,7 @@ window.addEventListener("mousemove", () => { if (S.drag) invalidate(); }, { capt
 document.addEventListener("visibilitychange", invalidate);
 
 function setStatus(msg, cls) { invalidate(); const el = $("status"); el.textContent = msg; el.className = cls || ""; }
-function markDirty() { S.dirty = true; setStatus("unsaved changes", "dirty"); }
+function markDirty() { S.dirty = true; setStatus("unsaved changes", "dirty"); renderTags(); }
 
 // ---------------------------------------------------------------------------------------------- counts
 function recount() {
@@ -234,6 +275,7 @@ function recount() {
   const ibis = []; for (let i = 1; i < n; i++) ibis.push(S.beats[i].t - S.beats[i - 1].t);
   ibis.sort((a, b) => a - b);
   $("i-bpm").textContent = ibis.length ? (60 / ibis[Math.floor(ibis.length / 2)]).toFixed(1) + " bpm" : "–";
+  schedulePreview();
 }
 
 // ---------------------------------------------------------------------------------------------- unmetered regions
@@ -285,7 +327,7 @@ async function loadTrack(key) {
   setStatus("loading…");
   const r = await fetch(`/data?key=${key}`); const d = await r.json();
   if (d.error) { setStatus(d.error, "err"); return; }
-  S.key = key; S.data = d;
+  S.key = key; S.data = d; S.tag = null; S.tagErr = null; renderTags();
   layoutDetail();
   const noLayers = !d.layers || !Object.keys(d.layers).length;
   $("layers-msg").textContent = noLayers ? (d.layers ? "no stem data stored for this track"
@@ -697,13 +739,15 @@ function snapToPeaks() {
 }
 function doubleBeats() {
   const r = selRange(); if (!r) return;
+  // a single beat, or a stretch to the end of the track, also gets a half beat after its last beat
+  const after = r[0] === r[1] || r[1] === S.beats.length - 1 ? 1 : 0;
   edit(() => {
     const add = [];
     for (let k = r[0]; k < r[1]; k++) add.push({ t: (S.beats[k].t + S.beats[k + 1].t) / 2, a: 0 });
-    if (r[0] === r[1] || r[1] === S.beats.length - 1) add.push({ t: S.beats[r[1]].t + medianIbi() / 2, a: 0 });
+    if (after) add.push({ t: S.beats[r[1]].t + medianIbi() / 2, a: 0 });
     S.beats.push(...add);
   });
-  S.sel = [r[0], Math.min(S.beats.length - 1, r[0] + 2 * (r[1] - r[0]) + 1)];
+  S.sel = [r[0], Math.min(S.beats.length - 1, r[0] + 2 * (r[1] - r[0]) + after)];
 }
 function evenSpace() {
   const r = selRange(); if (!r || r[1] - r[0] < 2) return;
@@ -831,12 +875,153 @@ async function save() {
                 "OK = mark the WHOLE track as reviewed and save\nCancel = save as a draft")) { pushUndo(); S.reviewed = duration(); }
   }
   setStatus("saving…");
-  const body = { beats: S.beats.map(b => [Math.round(b.t * 10000) / 10000, b.a]), reviewed_until: S.reviewed, unmetered: S.unmetered, notes: $("notes").value };
-  const r = await fetch(`/save?key=${S.key}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(`/save?key=${S.key}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(annBody()) });
   const d = await r.json();
-  if (d.error) { setStatus(d.error, "err"); return; }
+  if (d.error) { setStatus(d.error, "err"); return false; }
   S.dirty = false; setStatus(`saved ${d.updated.slice(11)}`);
+  schedulePreview(0);   // the confirm above may have marked the whole track reviewed
   loadTracks();
+  return true;
+}
+function annBody() {
+  return { beats: S.beats.map(b => [Math.round(b.t * 10000) / 10000, b.a]), reviewed_until: S.reviewed, unmetered: S.unmetered, notes: $("notes").value };
+}
+
+// ---------------------------------------------------------------------------------------------- tags
+// The Tag page's row for this track, recomputed by the server from the marks as they are now (saved or not), a
+// moment after each change. The beat / 8-count scores are the model's own; the marks decide the shift keyword, and
+// once reviewed to the end they make the track "checked" (cnt-sure, beat-sure) and give the tempo and BPM estimate.
+// A BPM halved / doubled / typed here is kept in the same place as the Tag page's, until it's written.
+const tagStore = {
+  get(k, d) { try { const v = localStorage.getItem("bt." + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("bt." + k, JSON.stringify(v)); } catch (e) {} },
+};
+const TAG_LEVELS = { beat: [0.95, 0.99], count: [0.9, 0.97] }, CHANGE_LEVELS = [0.05, 0.15];  // as on the Tag page
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtBpm = v => v == null ? "–" : (Math.round(v * 10) / 10).toString();
+const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+function bpmOverride(key) { return tagStore.get("tagBpm", {})[key]; }
+function chosenBpm(t) { return bpmOverride(t.key) ?? t.est_bpm ?? null; }
+function tagState(t) {
+  const v = chosenBpm(t), kwOn = $("tg-kwon").checked;
+  const bpmDiffers = v != null && (t.tag_bpm == null || Math.round(v) !== Math.round(t.tag_bpm));
+  const bpmUnconfirmed = t.tag_bpm != null && t.bpm_auto;
+  const kwDiffers = !!t.proposed && !sameSet(t.proposed, t.keywords || []);
+  const writeBpm = v != null && (bpmDiffers || bpmUnconfirmed || bpmOverride(t.key) != null);
+  return { v, bpmDiffers, writeBpm, writeKw: kwOn && !!t.proposed && kwDiffers,
+           can: !t.missing && t.writable && !t.certainty_error };
+}
+
+let pvTimer = null, pvReq = 0, tagBusy = false;
+function schedulePreview(delay = 500) {
+  clearTimeout(pvTimer);
+  if (!S.key) return;
+  $("tagbar").classList.add("stale");
+  pvTimer = setTimeout(preview, delay);
+}
+async function preview() {
+  const key = S.key, req = ++pvReq;
+  if (!key) return;
+  try {
+    const r = await fetch(`/api/preview?key=${key}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(annBody()) });
+    const d = await r.json();
+    if (req !== pvReq || key !== S.key) return;   // superseded
+    if (d.error) throw new Error(d.error);
+    S.tag = d; S.tagErr = null;
+  } catch (e) {
+    if (req !== pvReq || key !== S.key) return;
+    S.tagErr = e.message;
+  }
+  $("tagbar").classList.remove("stale");
+  renderTags();
+}
+
+function certCell(id, t, k, at) {
+  const v = t[k], el = $(id);
+  if (v == null) { el.innerHTML = "–"; el.title = ""; return; }
+  const l = v < TAG_LEVELS[k][0] ? "lo" : v < TAG_LEVELS[k][1] ? "mid" : "hi";
+  el.innerHTML = at != null ? `<a class="jump cert ${l}" data-at="${at}">${Math.floor(v * 100)}%</a>` : `<span class="cert ${l}">${Math.floor(v * 100)}%</span>`;
+  el.title = at != null ? `weakest around ${fmt(at)}` : "";
+}
+
+function renderTags() {
+  const t = S.tag && S.tag.key === S.key ? S.tag : null;
+  const st = $("tg-state"), wb = $("tg-write");
+  st.className = ""; st.textContent = ""; st.title = "";
+  if (S.tagErr) { st.className = "err"; st.textContent = "✕"; st.title = S.tagErr; }
+  if (!t) { wb.disabled = true; return; }
+  // file BPM
+  $("tg-file").innerHTML = t.missing ? `<span class="err">audio not found</span>` :
+    (t.tag_bpm == null ? "none" : String(Math.round(t.tag_bpm))) +
+    (t.bpm_auto ? `<span class="pill" title="bpm-auto: written by the watcher / tag, not confirmed by hand">auto</span>` : "");
+  const s = tagState(t);
+  $("tg-file").classList.toggle("diff", s.bpmDiffers);
+  // estimate
+  const inp = $("tg-bpm"), over = bpmOverride(t.key) != null;
+  if (document.activeElement !== inp) inp.value = s.v == null ? "" : Math.round(s.v);
+  inp.classList.toggle("changed", over);
+  $("tg-reset").hidden = !over;
+  $("tg-reset").title = `Back to the estimate (${fmtBpm(t.est_bpm)})`;
+  for (const id of ["tg-half", "tg-double", "tg-bpm"]) $(id).disabled = s.v == null && id !== "tg-bpm";
+  $("tg-est-box").title = t.est_bpm == null ? (t.certainty_error ? t.certainty_error : "no estimate") :
+    `estimate ${fmtBpm(t.est_bpm)}: the ${t.checked ? "marked" : "model's"} beat grid ${fmtBpm(t.grid_bpm)}` +
+    ` with your BPM convention for ${(t.genres || []).join("; ") || "no genre"}; allin1 said ${fmtBpm(t.analysed_bpm)}`;
+  // scores
+  certCell("tg-beat", t, "beat", t.beat_weak_at);
+  certCell("tg-count", t, "count", t.count_weak_at);
+  const reg = $("tg-reg");
+  if (t.tempo_change == null) reg.innerHTML = "–";
+  else {
+    const v = t.tempo_change, a = Math.abs(Math.log1p(v));
+    const l = a < Math.log1p(CHANGE_LEVELS[0]) ? "hi" : a < Math.log1p(CHANGE_LEVELS[1]) ? "mid" : "lo";
+    const txt = `${v >= 0 ? "+" : "−"}${Math.round(Math.abs(v) * 100)}%`;
+    reg.innerHTML = t.change_at == null ? `<span class="cert ${l}">${txt}</span>` :
+      `<a class="jump cert ${l}" data-at="${t.change_at}" title="${v >= 0 ? "faster" : "slower"} at ${fmt(t.change_at)}">${txt}</a>`;
+  }
+  if (t.checked) reg.innerHTML += `<span class="pill done" title="Marks reviewed to the end: the keywords say sure and the tempo comes from your beats">checked</span>`;
+  // keywords
+  const cur = t.keywords || [];
+  $("tg-kw").title = `in the file now: ${cur.join(" ") || "none"}`;
+  $("tg-kw").innerHTML = !t.proposed ? (cur.length ? `<span class="same">${esc(cur.join(" "))}</span>` : "–") :
+    t.proposed.map(w => `<span class="${cur.includes(w) ? "same" : "new"}">${esc(w)}</span>`)
+      .concat(cur.filter(w => !t.proposed.includes(w)).map(w => `<span class="gone">${esc(w)}</span>`)).join(" ");
+  // write
+  const todo = s.writeBpm || s.writeKw;
+  wb.textContent = S.dirty && todo ? "Save & write" : "Write tags";
+  wb.disabled = tagBusy || !s.can || !todo;
+  wb.title = !s.can ? (t.missing ? "The audio file isn't on this machine" : t.certainty_error || "The file is read-only here") :
+    !todo ? "The file already has these tags" :
+    [s.writeBpm && `BPM ${Math.round(s.v)}`, s.writeKw && "comment keywords"].filter(Boolean).join(" and ") +
+    (S.dirty ? " (saves your marks first, since the keywords follow them)" : "");
+  if (tagBusy) st.textContent = "writing…";
+  else if (!S.tagErr && s.can && !todo) { st.className = "ok"; st.textContent = "✓"; st.title = "The file matches"; }
+}
+
+function setTagBpm(v) {
+  const t = S.tag; if (!t || !(v > 0)) return;
+  v = Math.round(v * 10) / 10;
+  const o = tagStore.get("tagBpm", {});
+  if (t.est_bpm != null && Math.abs(v - t.est_bpm) < 0.05) delete o[t.key]; else o[t.key] = v;
+  tagStore.set("tagBpm", o); renderTags();
+}
+
+async function writeTags() {
+  const t = S.tag; if (!t || tagBusy) return;
+  if (S.dirty && !(await save())) return;
+  const s = tagState(t);
+  const body = { key: t.key, keywords: $("tg-kwon").checked && !!t.proposed };   // as the Tag page writes them
+  if (s.writeBpm) body.bpm = Math.round(s.v);
+  if (!body.keywords && body.bpm == null) return;
+  tagBusy = true; S.tagErr = null; renderTags();
+  try {
+    const r = await fetch("/api/tag", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || r.statusText);
+    const o = tagStore.get("tagBpm", {}); delete o[t.key]; tagStore.set("tagBpm", o);
+    setStatus("tags written");
+  } catch (e) { S.tagErr = `writing failed: ${e.message}`; }
+  tagBusy = false;
+  await preview();   // re-read what the file has now
 }
 
 $("play").onclick = () => S.playing ? stop() : play();
@@ -862,6 +1047,21 @@ $("musicvol").oninput = () => {
   try { localStorage.setItem("mark.musicvol", $("musicvol").value); } catch (e) {}
 };
 $("notes").oninput = markDirty;
+$("tg-kwon").checked = tagStore.get("tagKw", true);
+$("tg-kwon").onchange = () => { tagStore.set("tagKw", $("tg-kwon").checked); $("tg-kwon").blur(); renderTags(); };
+$("tg-half").onclick = () => { const t = S.tag; if (t && chosenBpm(t) != null) setTagBpm(chosenBpm(t) / 2); $("tg-half").blur(); };
+$("tg-double").onclick = () => { const t = S.tag; if (t && chosenBpm(t) != null) setTagBpm(chosenBpm(t) * 2); $("tg-double").blur(); };
+$("tg-reset").onclick = () => { const t = S.tag; if (!t) return; const o = tagStore.get("tagBpm", {}); delete o[t.key]; tagStore.set("tagBpm", o); renderTags(); };
+$("tg-bpm").onchange = () => setTagBpm(parseFloat($("tg-bpm").value));
+$("tg-bpm").addEventListener("keydown", ev => { if (ev.key === "Enter") { setTagBpm(parseFloat($("tg-bpm").value)); $("tg-bpm").blur(); } });
+$("tg-write").onclick = () => { $("tg-write").blur(); writeTags(); };
+$("tagbar").addEventListener("click", ev => {
+  const a = ev.target.closest("[data-at]"); if (!a || !S.data) return;
+  const t = parseFloat(a.dataset.at);
+  S.view.start = Math.max(0, Math.min(duration() - S.view.span, t - S.view.span / 2)); seek(t); invalidate();
+});
+// another tab (the Tag page) may have halved / doubled a BPM or written the file
+window.addEventListener("focus", () => { if (S.key) schedulePreview(0); });
 $("tracks").addEventListener("change", ev => {
   const t = (S.trackList || []).find(x => x.name === ev.target.value);
   if (t) { ev.target.blur(); loadTrack(t.key); }

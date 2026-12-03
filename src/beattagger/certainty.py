@@ -9,7 +9,8 @@ Two scores, each "the fraction of the track the model is sure about" (0..1):
           The remaining errors are mostly 1-vs-5 swaps over whole sections, which is what this catches.
           None when the 8-count net can't be used (no trained model, or features too old).
 
-`weak_at` is the time of the least certain spot, for jumping straight to it on the Mark page.
+`weak_at` is the time of the least certain spot, for jumping straight to it on the Mark page (`beat_weak_at` and
+`count_weak_at`: the same for each score on its own).
 
 It also keeps what the Tag page needs without re-running the phrasing: `shifts` (how many 8-count resets) and
 `grid_bpm` (the tempo of the beat grid). Hand marks overrule the model's shifts (apply_marks); a track marked to the
@@ -37,9 +38,9 @@ from pathlib import Path
 import numpy as np
 
 from . import config
-from .beats import typical_ibi
+from .beats import grid_tempo, typical_ibi
 
-VERSION = 8
+VERSION = 9
 BEAT_ACT = 0.5
 WINDOW = 32
 MARGIN = 4.0
@@ -75,7 +76,8 @@ def _tempo_kw(cert: dict) -> list[str]:
 
 def apply_marks(out: dict, labels: dict) -> dict:
     """Marks reviewed to the end (Mark page) make the track `checked`: the comment keywords then say sure, and the
-    tempo change is measured on the marked beats. (The shift count already follows the marks: marked_shifts.)"""
+    tempo change and grid tempo (for the BPM estimate) are measured on the marked beats. (The shift count already
+    follows the marks: marked_shifts.)"""
     ann = labels.get("annotation") or {}
     if not ann.get("beats"):
         return out
@@ -83,6 +85,9 @@ def apply_marks(out: dict, labels: dict) -> dict:
     if len(beats) and float(ann.get("reviewed_until") or 0) >= beats[-1] - 1:
         out["checked"] = True
         out |= tempo_change(beats)
+        bpm = grid_tempo(beats)
+        if np.isfinite(bpm):
+            out["grid_bpm"] = round(float(bpm), 2)
     return out
 
 
@@ -111,17 +116,19 @@ def tempo_change(beats: np.ndarray) -> dict:
     return out
 
 
-def compute(track, params) -> dict:
+def model_scores(track, params):
+    """The part of compute() that doesn't depend on hand marks: (scores, the model's Phrasing). finish() adds the
+    marks, so the Mark page can preview unsaved marks without re-running the models."""
     from . import phrase_net
     from .meter import beat_downbeat_prob
-    from .phrasing import analyse_phrasing, marked_shifts
+    from .phrasing import analyse_phrasing
 
     ph = analyse_phrasing(track, params)
     beats = ph.bars.beat_times
-    out: dict = {"beat": None, "count": None, "weak_at": None, "beat_weak_at": None, "shifts": len(marked_shifts(ph, track.labels)),
+    out: dict = {"beat": None, "count": None, "weak_at": None, "beat_weak_at": None, "count_weak_at": None,
                  "grid_bpm": round(float(ph.grid.bpm), 2) if ph.grid and np.isfinite(ph.grid.bpm) else None}
     if len(beats) < 8:
-        return out
+        return out, ph
     out |= tempo_change(beats)
     act = track.act("beat")
     if act is not None:
@@ -145,10 +152,23 @@ def compute(track, params) -> dict:
         w = min(WINDOW, len(r))
         local = np.convolve(r, np.ones(w) / w, mode="same")
         out["count"] = round(float(np.mean(local >= MARGIN)), 3)
-        out["weak_at"] = round(float(beats[int(np.argmin(local))]), 2)
+        out["weak_at"] = out["count_weak_at"] = round(float(beats[int(np.argmin(local))]), 2)
     if out["beat_weak_at"] is not None and (out["count"] is None or out["beat"] < out["count"]):
         out["weak_at"] = out["beat_weak_at"]
-    return apply_marks(out, track.labels)
+    return out, ph
+
+
+def finish(scores: dict, ph, labels: dict) -> dict:
+    """model_scores() plus the hand marks in `labels`: the shift count (marked_shifts) and apply_marks."""
+    from .phrasing import marked_shifts
+    out = dict(scores)
+    out["shifts"] = len(marked_shifts(ph, labels))
+    return apply_marks(out, labels)
+
+
+def compute(track, params) -> dict:
+    scores, ph = model_scores(track, params)
+    return finish(scores, ph, track.labels)
 
 
 def _mtime(f: Path) -> float:
@@ -158,11 +178,13 @@ def _mtime(f: Path) -> float:
         return 0.0
 
 
-def stamp(store, key: str, params) -> list:
+def stamp(store, key: str, params, labels: bool = True) -> list:
+    """`labels=False`: without the labels file (what model_scores depends on, apart from a few label fields)."""
     d = store.track_dir(key)
     m = store.models_dir
-    files = [d / "analysis.json", d / "arrays.npz", store.home / "labels" / f"{key}.json",
-             m / "phrase_net.npz", m / "beat_this_salsa.ckpt"]
+    files = [d / "analysis.json", d / "arrays.npz", m / "phrase_net.npz", m / "beat_this_salsa.ckpt"]
+    if labels:
+        files.append(store.home / "labels" / f"{key}.json")
     return [VERSION, config.BEAT_MODEL, json.dumps(asdict(params), sort_keys=True)] + [_mtime(f) for f in files]
 
 

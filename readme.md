@@ -64,7 +64,10 @@ Then open <http://localhost:8765>:
   and whether it's marked. Halve or double (or type) the BPM and write it with the comment keywords (below), one
   row or a selection at a time. A BPM written here drops the `bpm-auto` marker, so `tag` and the watcher leave it alone.
   Needs the library mounted writable (the default; `LIBRARY_READONLY=true` makes it read-only).
-* **Mark** (`/mark`): the beat-marking page (see `mark` above).
+* **Mark** (`/mark`): the beat-marking page (see `mark` above). Its Tags strip shows the track's Tag page row,
+  updated as you edit, before saving: the marks decide the shift keyword, and once they're reviewed to the end the
+  track counts as checked (sure keywords, tempo and BPM estimate from your beats). Click a score to jump to its
+  weakest spot. Write tags from there too ("Save & write" saves the marks first).
 
 GUI jobs run the CLI commands listed above, so anything you can queue there also works from a shell:
 
