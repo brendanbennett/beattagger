@@ -168,7 +168,8 @@
         <tr><td><kbd>Del</kbd></td><td>delete selected beats</td></tr>
         <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>nudge selection ±10 ms (<kbd>Shift</kbd>: ±1 ms)</td></tr>
         <tr><td><kbd>N</kbd></td><td>snap selection to the nearest activation peak</td></tr>
-        <tr><td><kbd>E</kbd></td><td>evenly space selection between its first and last beat</td></tr>
+        <tr><td><kbd>E</kbd></td><td>evenly space selection, keeping its ends and pinned beats in place (pin the 1s, select a big stretch, press E)</td></tr>
+        <tr><td><kbd>Shift</kbd>+<kbd>E</kbd></td><td>evenly space selection between its first and last beat, moving pins too</td></tr>
         <tr><td><kbd>F</kbd></td><td>fill between pins: the selection's endpoints and pinned beats are kept; the beats between each pair are replaced by evenly spaced ones, how many taken from the pins' counts (1→1: 7, 1→5: 3; more whole 8-counts if the gap is long)</td></tr>
         <tr><td><kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>9</kbd></td><td>fill by hand: put exactly that many beats between the first and last selected beat</td></tr>
         <tr><td><kbd>G</kbd></td><td>continue: repeat the selection's spacing after its last beat, then select the new stretch (press again to keep going)</td></tr>
@@ -749,10 +750,24 @@ function doubleBeats() {
   });
   S.sel = [r[0], Math.min(S.beats.length - 1, r[0] + 2 * (r[1] - r[0]) + after)];
 }
-function evenSpace() {
+// E: evenly space the selection, keeping its endpoints and any pinned beats in place (piecewise between them).
+// Shift+E: ignore pins, evenly space everything between the selection's first and last beat.
+function evenSpace(movePins) {
   const r = selRange(); if (!r || r[1] - r[0] < 2) return;
-  const t0 = S.beats[r[0]].t, t1 = S.beats[r[1]].t, n = r[1] - r[0];
-  edit(() => { for (let k = r[0] + 1; k < r[1]; k++) S.beats[k].t = t0 + (t1 - t0) * (k - r[0]) / n; });
+  const anchors = [r[0]];
+  if (!movePins) for (let i = r[0] + 1; i < r[1]; i++) if (S.beats[i].a) anchors.push(i);
+  anchors.push(r[1]);
+  edit(() => { for (let j = 1; j < anchors.length; j++) {
+    const a = anchors[j - 1], b = anchors[j], t0 = S.beats[a].t, t1 = S.beats[b].t;
+    for (let k = a + 1; k < b; k++) S.beats[k].t = t0 + (t1 - t0) * (k - a) / (b - a);
+  }});
+  if (!movePins && anchors.length > 2) {
+    const odd = []; for (let j = 1; j < anchors.length; j++) {
+      const A = S.beats[anchors[j - 1]], B = S.beats[anchors[j]];
+      if (A.a && B.a && (anchors[j] - anchors[j - 1] - (B.a - A.a)) % 8) odd.push(fmt(A.t));
+    }
+    setStatus(`evenly spaced between ${anchors.length} anchors` + (odd.length ? ` – odd beat count after ${odd.slice(0, 3).join(", ")}${odd.length > 3 ? "…" : ""}, check for doubled/missing beats` : ""), "dirty");
+  }
 }
 function fillBetween(n) {
   const r = selRange(); if (!r || r[1] === r[0]) { setStatus("fill: select two beats first", "dirty"); return; }
@@ -840,7 +855,7 @@ window.addEventListener("keydown", ev => {
       if (!r) break; const step = (k === "[" || k === "]") ? 0.01 : 0.001, sgn = (k === "[" || k === "{") ? -1 : 1;
       edit(() => { for (let i = r[0]; i <= r[1]; i++) S.beats[i].t += sgn * step; }); break; }
     case k.toLowerCase() === "n": snapToPeaks(); break;
-    case k.toLowerCase() === "e": evenSpace(); break;
+    case k.toLowerCase() === "e": evenSpace(k === "E"); break;
     case k.toLowerCase() === "f": smartFill(); break;
     case k.toLowerCase() === "g": continueGrid(); break;
     case k.toLowerCase() === "h": if (r) { const hb = (k === "H" ? -1 : 1) * medianIbi() / 2; edit(() => { for (let i = r[0]; i <= r[1]; i++) S.beats[i].t += hb; }); } break;
